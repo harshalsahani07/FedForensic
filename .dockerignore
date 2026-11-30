@@ -1,0 +1,39 @@
+# .dockerignore — FedForensic
+# Keeps the Docker build context small by excluding large/unnecessary files.
+# Without this, Docker would try to COPY the 13GB raw dataset into the image.
+
+# Python virtual environment (huge, not needed in image)
+venv/
+.venv/
+
+# Raw dataset — 169 CSV files, ~13 GB — never bake into image
+data/raw/
+
+# Large intermediate ML data files
+data/processed/X_train.csv
+data/processed/X_test.csv
+data/processed/y_train.csv
+data/processed/y_test.csv
+data/processed/sample_*.csv
+
+# Git history
+.git/
+.gitignore
+
+# Development tools
+.vscode/
+.idea/
+notebooks/
+tests/
+pytest.ini
+*.pyc
+__pycache__/
+
+# Docs and scratch
+*.md
+project_report_temp.txt
+generate_report.py
+
+# OS artefacts
+.DS_Store
+Thumbs.db

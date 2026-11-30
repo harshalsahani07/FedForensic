@@ -381,6 +381,7 @@ svg { display: block; stroke: currentColor; fill: none; }
 /* ── 8. Scrollable content ─────────────────────────────────── */
 .content {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--content-pad);
@@ -388,8 +389,9 @@ svg { display: block; stroke: currentColor; fill: none; }
   flex-direction: column;
   gap: 20px;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255,255,255,0.08) transparent;
+  scrollbar-color: rgba(0,0,0,0.15) transparent;
 }
+.content > * { flex-shrink: 0; }
 .content::-webkit-scrollbar { width: 5px; }
 .content::-webkit-scrollbar-thumb { background: var(--c-raised); border-radius: 4px; }
 
@@ -657,6 +659,7 @@ svg { display: block; stroke: currentColor; fill: none; }
   display: grid;
   grid-template-columns: 3fr 2fr;
   gap: 16px;
+  height: 420px;
   min-height: 360px;
 }
 
@@ -995,4 +998,132 @@ svg { display: block; stroke: currentColor; fill: none; }
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(255,255,255,0.07) transparent;
+}
+
+/* ── 21. Ollama AI Attack Explainer Panel ──────────────────── */
+.ai-panel {
+  margin-top: 16px;
+  border-color: rgba(37,99,235,0.25);
+}
+.ai-header-left, .ai-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ai-status-pill {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--c-raised);
+  color: var(--c-text-2);
+}
+.ai-status-pill--online  { color: #059669; background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.3); }
+.ai-status-pill--offline { color: #b45309; background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35); }
+.ai-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px 0;
+}
+.ai-input {
+  flex: 1;
+  min-width: 240px;
+  background: var(--c-input);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  color: var(--c-text-1);
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+.ai-output {
+  margin: 12px 16px 16px;
+  padding: 16px 18px;
+  background: var(--c-raised);
+  border: 1px solid var(--c-border);
+  border-left: 4px solid var(--c-accent);
+  border-radius: var(--r-md);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--c-text-1);
+}
+.ai-meta {
+  display: block;
+  font-size: 11.5px;
+  color: #059669;
+  font-family: var(--font-mono);
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--c-border);
+}
+.ai-md-h {
+  margin: 12px 0 6px;
+  font-size: 13.5px;
+  color: var(--c-heading);
+  font-weight: 700;
+}
+
+/* ── 22. DPI & Federated Sections ────────────────────────── */
+.dpi-panel, .fed-panel, .ai-panel {
+  flex-shrink: 0;
+  overflow: visible;
+  margin-top: 4px;
+}
+.fed-header-wrap {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fed-audit-row {
+  padding: 10px 16px 0;
+}
+.dpi-table-scroll { max-height: 240px; }
+.fed-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  padding: 14px 16px 6px;
+}
+.fed-stat {
+  background: var(--c-raised);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fed-stat-val {
+  font-size: 20px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+.fed-tables-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 14px;
+  padding: 10px 16px 14px;
+}
+.fed-subpanel {
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  overflow: hidden;
+}
+.fed-subtitle {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--c-text-1);
+  border-bottom: 1px solid var(--c-border);
+}
+.fed-global-row td {
+  background: rgba(16,185,129,0.08);
+}
+.fed-plot-wrap {
+  padding: 0 16px 16px;
+}
+.fed-plot-wrap img {
+  width: 100%;
+  border-radius: var(--r-md);
+  border: 1px solid var(--c-border);
 }

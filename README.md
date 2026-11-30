@@ -1,9 +1,10 @@
 # FedForensic
 
-> **AI-Powered Network Forensics & Packet Analysis — 7 specialist ML models, Lockheed Martin Kill Chain, interactive Streamlit dashboard**
+> **Privacy-Preserving Federated Network Forensics & Attack Timeline Reconstruction for IoT Networks**
+> 7 specialist ML models · Non-IID FedAvg + Differential Privacy · Wire-Level DPI (MQTT/CoAP/HTTP) · Local Ollama AI · Unified FastAPI SOC Dashboard
 
 [![Python](https://img.shields.io/badge/Python-3.11-3776ab?logo=python&logoColor=white)](https://python.org)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.58-ff4b4b?logo=streamlit&logoColor=white)](https://streamlit.io)
+[![FastAPI](https://img.shields.io/badge/FastAPI-SOC%20Dashboard-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-1.x-f89422?logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
 [![XGBoost](https://img.shields.io/badge/XGBoost-2.x-189fdd)](https://xgboost.readthedocs.io)
 [![Dataset](https://img.shields.io/badge/Dataset-CIC--IoT%202023-blue)](https://www.kaggle.com/datasets/mdabdulalemo/cic-iot-dataset2023-updated-2024-10-08)
@@ -17,7 +18,8 @@
 2. **Parse** — PCAP files are automatically reconstructed into network flows with 35 ML-ready features (matching CIC-IoT 2023 format)
 3. **Detect** — 8 ML models classify every flow into one of 7 threat categories
 4. **Map** — Detected threats are mapped onto the **Lockheed Martin Cyber Kill Chain** (6 stages)
-5. **Report** — Interactive Streamlit dashboard shows timeline, charts, alert table, narrative, and PDF export
+5. **Federate** — Training runs across 5 Non-IID IoT edge nodes over HTTP using **Class-Aware FedAvg + Laplace DP** — 0 raw rows ever leave the edge device
+6. **Explain & Report** — Unified FastAPI SOC dashboard (`http://localhost:8000`) shows Kill Chain, Chart.js graphs, DPI payload table, **local Ollama AI attack explanation**, Federated Learning comparison, and PDF/CSV export
 
 ---
 
@@ -56,17 +58,48 @@ Raw Network Traffic
          Attack Narrative Generator
                     │
                     ▼
-         dashboard/app.py  (Streamlit)
-         ┌────────────────────────────────┐
-         │  Kill Chain Progress Bar       │
-         │  Attack Timeline (Plotly)      │
-         │  Traffic Distribution Donut    │
-         │  Severity & Confidence Chart   │
-         │  Alert Table (Top 50)          │
-         │  Attack Narrative Text         │
-         │  PDF / CSV Export              │
-         └────────────────────────────────┘
+         dashboard/server.py + dashboard/web/  (Unified SOC Dashboard :8000)
+         ┌────────────────────────────────────────────┐
+         │  Kill Chain + 4 Interactive Charts         │
+         │  DPI Decoded IoT Frames (MQTT/CoAP/HTTP)   │
+         │  Alert Table (#alerts) & Incident Narrative│
+         │  Local Ollama AI Attack Explainer          │
+         │  Non-IID Federated Learning + DP Metrics   │
+         │  PDF / CSV Export                          │
+         └────────────────────────────────────────────┘
 ```
+
+---
+
+## Federated Learning Architecture
+
+**Core thesis:** Raw IoT network traffic never leaves the edge device. Only DP-noised model weights are shared across HTTP.
+
+### Non-IID Heterogeneous Edge Profiles (Why Federation Is Required)
+In real deployments, each gateway sees different attacks:
+- **Node 1 (Smart Home Router):** `Benign`, `C2_Botnet`, `DDoS` → Local-only Acc: **42.79%**
+- **Node 2 (Web DMZ Gateway):** `Benign`, `Reconnaissance`, `WebAttack` → Local-only Acc: **38.10%**
+- **Node 3 (Industrial Factory LAN):** `Benign`, `Exfiltration`, `LateralMovement` → Local-only Acc: **37.83%**
+- **Node 4 (Smart Campus Edge):** `Benign`, `DDoS`, `Reconnaissance` → Local-only Acc: **40.86%**
+- **Node 5 (Hospital IoT Segment):** `Benign`, `C2_Botnet`, `Exfiltration`, `LateralMovement`, `WebAttack` → Local-only Acc: **63.31%**
+
+No individual edge node can detect all 7 threat categories alone (**44.58%** average accuracy). By running **Class-Aware FedAvg (Forest Fusion)** with **Laplace Differential Privacy (ε=2.0)** across **3 HTTP communication rounds** (`src/fl_server.py` + 5× `src/fl_client.py`):
+
+| Metric | Avg Isolated Node | Non-IID Federated + DP (HTTP) | Centralized Upper Bound |
+|---|---|---|---|
+| Accuracy | 44.58% | **84.98%** (**+40.40%** gain) | 88.20% |
+| Weighted F1 | — | **85.11%** | 88.37% |
+| Raw rows sent to server | — | **0 rows (183.93 MB kept on edge)** | 280,000 rows |
+| Model weights uploaded | — | **35.58 MB total across 3 rounds** | — |
+
+Run the standalone Non-IID simulation OR the live 6-process HTTP server + 5 client demo:
+```powershell
+venv\Scripts\activate
+python src\federated.py             # Generates isolated data/clients/*.csv + Non-IID benchmark
+python src\run_federated_demo.py    # Starts FastAPI FL server (:8001) + 5 HTTP edge clients
+```
+
+*(You can also connect a real local PCAP capture as a node: `python src\fl_client.py --node 6 --pcap path\to\capture.pcap`)*
 
 ---
 
@@ -86,16 +119,19 @@ venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Run the Dashboard
+### 2. Run the Unified SOC Dashboard
 
 ```powershell
+# Optional: ensure Ollama is running locally for AI attack explanations
+ollama serve
+
 venv\Scripts\activate
-streamlit run dashboard\app.py
+uvicorn dashboard.server:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Open **http://localhost:8501** in your browser.
+Open **http://localhost:8000** in your browser (API docs at **http://localhost:8000/api/docs**).
 
-> The dashboard auto-loads demo data. Upload your own `.pcap` or `.csv` to analyze live traffic.
+> The dashboard auto-loads demo data. Upload your own `.pcap` or `.csv` to analyze live traffic with full DPI and Ollama AI explanations.
 
 ### 3. Analyze a PCAP File (CLI)
 
@@ -112,11 +148,11 @@ python src\parser.py path\to\capture.pcap
 
 | Action | How |
 |---|---|
-| **Upload CSV** | Click the uploader → select a `.csv` with CICFlowMeter flow features |
-| **Upload PCAP** | Click the uploader → select `.pcap` or `.pcapng` — flows are auto-reconstructed |
-| **View Kill Chain** | Six stage boxes show which attack stages were detected |
-| **Export PDF** | Click "📄 Export PDF Report" → generates full incident report |
-| **Export CSV** | Click "📊 Export CSV" → download attack events table |
+| **Upload File** | Click **Upload File** → select `.csv` (CICFlowMeter) or `.pcap`/`.pcapng` (auto DPI + ML) |
+| **View Kill Chain & Alerts** | Interactive 6-stage Kill Chain, 4 Chart.js charts, and `#alerts` sortable table |
+| **Explain with Ollama** | Pick your local model and click **Explain Attack**, **Mitigations**, or **DPI & IoT Risk** |
+| **Federated Metrics** | Scroll to `#federated` to inspect Non-IID isolated node vs Global DP-FedAvg results |
+| **Export Report / CSV** | Export full incident report (Print-to-PDF) or download alert events CSV |
 
 > **No data uploaded?** The dashboard displays a pre-analyzed demo showing a 6/6 Kill Chain attack scenario.
 
@@ -202,13 +238,22 @@ network-forensics/
 │   ├── scaler.joblib
 │   └── label_encoder.joblib
 ├── src/
-│   ├── parser.py                  ← PCAP → flow features (35 ML columns)
+│   ├── parser.py                  ← PCAP → flow features + wire-level DPI (MQTT/CoAP/HTTP)
+│   ├── llm_analyst.py             ← Local Ollama AI attack explainer (offline/private)
 │   ├── features.py                ← Feature engineering pipeline
 │   ├── models.py                  ← 7 ML model training scripts
 │   ├── timeline.py                ← Kill chain + timeline reconstruction
-│   └── regen_narrative.py         ← Regenerate narrative from saved events
+│   ├── federated.py               ← Non-IID Class-Aware FedAvg + Laplace DP engine
+│   ├── fl_server.py               ← FastAPI FL aggregation server (port 8001)
+│   ├── fl_client.py               ← Independent edge client node (CSV or PCAP)
+│   ├── run_federated_demo.py      ← Launches 1 FL server + 5 isolated HTTP client processes
+│   └── sniffer.py                 ← Live packet sniffer + real-time classification
 ├── dashboard/
-│   └── app.py                     ← Streamlit interactive dashboard
+│   ├── server.py                  ← Unified FastAPI SOC backend (port 8000)
+│   └── web/                       ← HTML/CSS/JS SOC frontend (DPI, Ollama, FL)
+├── tests/                         ← Automated pytest suite (pipeline, API, federated, DPI, Ollama)
+├── Dockerfile                     ← Multi-stage container build (port 8000)
+├── docker-compose.yml             ← Runs unified SOC service on port 8000
 ├── generate_report.py             ← Markdown project report generator
 ├── generate_test_csv.py           ← Synthetic CSV generator for testing
 ├── test_traffic_for_upload.csv    ← Ready-to-upload test file (1,700 flows)
@@ -226,10 +271,10 @@ network-forensics/
 | Packet parsing | scapy |
 | Data processing | pandas, numpy |
 | ML | scikit-learn, xgboost |
-| Visualization | plotly, matplotlib, seaborn |
-| Dashboard | streamlit |
+| Visualization | Chart.js, matplotlib, seaborn |
+| Dashboard / API | FastAPI, Uvicorn, Vanilla JS |
+| Local AI | Ollama (`http://localhost:11434`) |
 | Model saving | joblib |
-| PDF export | fpdf2 |
 
 ---
 

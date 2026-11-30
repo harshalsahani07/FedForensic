@@ -7,10 +7,15 @@
 
 // ─── 1. Constants ────────────────────────────────────────────
 const API = {
-  demo:        '/api/demo',
-  analyzeCsv:  '/api/analyze',
-  analyzePcap: '/api/analyze/pcap',
-  health:      '/api/health',
+  demo:          '/api/demo',
+  analyzeCsv:    '/api/analyze',
+  analyzePcap:   '/api/analyze/pcap',
+  health:        '/api/health',
+  aiStatus:      '/api/ai/status',
+  aiExplain:     '/api/ai/explain',
+  aiStream:      '/api/ai/explain/stream',
+  federated:     '/api/federated',
+  fedSimulate:   '/api/federated/simulate',
 };
 
 const THREAT_COLORS = {
@@ -93,6 +98,27 @@ const el = {
   pcapPkts:         $('#pcapPkts'),
   pcapProtos:       $('#pcapProtos'),
   pcapIPs:          $('#pcapIPs'),
+  pcapDpi:          $('#pcapDpi'),
+  dpiPanel:         $('#dpiPanel'),
+  dpiBadge:         $('#dpiBadge'),
+  dpiTbody:         $('#dpiTbody'),
+  aiStatusPill:     $('#aiStatusPill'),
+  aiModelSelect:    $('#aiModelSelect'),
+  aiQuestionInput:  $('#aiQuestionInput'),
+  btnAiExplain:     $('#btnAiExplain'),
+  btnAiMitigate:    $('#btnAiMitigate'),
+  btnAiDpi:         $('#btnAiDpi'),
+  btnAiAsk:         $('#btnAiAsk'),
+  aiOutput:         $('#aiOutput'),
+  fedConfigBadge:   $('#fedConfigBadge'),
+  fedAuditBadge:    $('#fedAuditBadge'),
+  fedEpsilonSelect: $('#fedEpsilonSelect'),
+  btnFedSimulate:   $('#btnFedSimulate'),
+  fedMetricsGrid:   $('#fedMetricsGrid'),
+  fedNodesTbody:    $('#fedNodesTbody'),
+  fedClassTbody:    $('#fedClassTbody'),
+  fedPlotWrap:      $('#fedPlotWrap'),
+  fedPlotImg:       $('#fedPlotImg'),
   btnUpload:        $('#btnUpload'),
   btnExportCSV:     $('#btnExportCSV'),
   btnExportPDF:     $('#btnExportPDF'),
@@ -208,13 +234,224 @@ function renderSourceBadge(data) {
 // ─── 7. Render: PCAP info bar ────────────────────────────────
 
 function renderPcapBar(info) {
-  if (!info) { el.pcapBar.hidden = true; return; }
+  if (!info) {
+    el.pcapBar.hidden = true;
+    if (el.dpiPanel) el.dpiPanel.hidden = true;
+    return;
+  }
 
   el.pcapFlows.textContent = `${(info.flow_count || 0).toLocaleString()} flows`;
   el.pcapPkts.textContent  = `${(info.pkt_count  || 0).toLocaleString()} pkts`;
   el.pcapProtos.textContent = `TCP:${info.tcp_flows} UDP:${info.udp_flows} ICMP:${info.icmp_flows}`;
   el.pcapIPs.textContent   = `${info.unique_src_ips} src IPs → ${info.unique_dst_ips} dst IPs`;
+  if (el.pcapDpi) {
+    const topics = (info.mqtt_topics || []).slice(0, 3).join(', ');
+    const uris   = (info.coap_uris || []).slice(0, 3).join(', ');
+    const extra  = [topics ? `Topics:[${topics}]` : '', uris ? `CoAP:[${uris}]` : ''].filter(Boolean).join(' ');
+    el.pcapDpi.textContent = `DPI:${info.dpi_verified || 0} | MQTT:${info.mqtt_dpi_verified || 0}/${info.mqtt_flows || 0} | CoAP:${info.coap_dpi_verified || 0}/${info.coap_flows || 0}${extra ? ' | ' + extra : ''}`;
+  }
   el.pcapBar.hidden = false;
+
+  const preview = info.dpi_flows_preview || [];
+  if (el.dpiPanel && el.dpiTbody) {
+    if (preview.length) {
+      el.dpiBadge.textContent = `${info.dpi_verified || 0} wire-verified flows`;
+      el.dpiTbody.innerHTML = preview.map(r => `
+        <tr>
+          <td>${r.src || '—'}</td>
+          <td>${r.dst || '—'}</td>
+          <td><span class="threat-badge" style="background:rgba(59,130,246,0.15);color:#60a5fa">${r.protocol || '—'}</span></td>
+          <td>${r.verified ? '✅ DPI' : 'Port'}</td>
+          <td>${r.detail || '—'}</td>
+          <td style="color:${r.alerts ? '#f87171' : '#94a3b8'}">${r.alerts || 'None'}</td>
+        </tr>`).join('');
+      el.dpiPanel.hidden = false;
+    } else {
+      el.dpiPanel.hidden = true;
+    }
+  }
+}
+
+async function loadFederatedSection(preloaded = null) {
+  if (!el.fedMetricsGrid) return;
+  try {
+    let fed = preloaded;
+    if (!fed) {
+      const res = await fetch(API.federated);
+      if (!res.ok) throw new Error('Federated metrics unavailable');
+      fed = await res.json();
+    }
+    const cfg = fed.config || {};
+    const c   = fed.centralized || {};
+    const f   = fed.federated || {};
+    const tr  = fed.privacy_accuracy_tradeoff || {};
+
+    if (el.fedConfigBadge) {
+      el.fedConfigBadge.textContent = `${cfg.n_clients || 5} Non-IID Nodes · ${cfg.n_rounds || 3} Rounds · DP ε=${cfg.epsilon ?? 2.0}`;
+    }
+
+    const http = fed.http_audit?.privacy_audit;
+    if (el.fedAuditBadge) {
+      el.fedAuditBadge.textContent = http
+        ? `✓ HTTP Audit: ${http.raw_rows_transmitted} raw rows sent · ${http.raw_data_kept_on_edge_mb} MB on edge · ${http.model_weights_received_mb} MB weights`
+        : `Federated Acc ${(f.accuracy * 100).toFixed(2)}% vs Centralized ${(c.accuracy * 100).toFixed(2)}%`;
+    }
+
+    el.fedMetricsGrid.innerHTML = `
+      <div class="fed-stat"><span class="stat-label">Avg Isolated Node</span><span class="fed-stat-val" style="color:#d97706">${((tr.avg_local_acc || 0) * 100).toFixed(2)}%</span></div>
+      <div class="fed-stat"><span class="stat-label">Federated + DP Global</span><span class="fed-stat-val" style="color:#059669">${((f.accuracy || 0) * 100).toFixed(2)}%</span></div>
+      <div class="fed-stat"><span class="stat-label">Gain vs Solo Node</span><span class="fed-stat-val" style="color:#0d83fd">+${(tr.federation_gain_pct || 0).toFixed(2)}%</span></div>
+      <div class="fed-stat"><span class="stat-label">Privacy Cost (ε=${cfg.epsilon ?? 2.0})</span><span class="fed-stat-val" style="color:#6f42c1">${(tr.privacy_cost_pct || 0).toFixed(2)}%</span></div>
+    `;
+
+    const nodes = fed.local_nodes || [];
+    if (el.fedNodesTbody) {
+      el.fedNodesTbody.innerHTML = nodes.map(n => `
+        <tr>
+          <td>Node ${n.node_id} · ${n.name}</td>
+          <td>${(n.n_rows || 0).toLocaleString()}</td>
+          <td>${(n.unseen_classes || []).join(', ') || 'None'}</td>
+          <td style="color:#d97706">${((n.local_only_accuracy || 0) * 100).toFixed(2)}%</td>
+        </tr>`).join('') + `
+        <tr class="fed-global-row">
+          <td><strong>🌐 Global Federated Model</strong></td>
+          <td><strong>0 shared</strong></td>
+          <td><strong>None (All 7)</strong></td>
+          <td style="color:#059669"><strong>${((f.accuracy || 0) * 100).toFixed(2)}%</strong></td>
+        </tr>`;
+    }
+
+    if (el.fedClassTbody) {
+      const cMap = c.per_class || {};
+      const fMap = f.per_class || {};
+      const classRows = Object.keys(cMap).map(cls => {
+        const cv = cMap[cls] ?? 0;
+        const fv = fMap[cls] ?? 0;
+        const d  = fv - cv;
+        return `<tr><td>${cls}</td><td>${cv.toFixed(4)}</td><td>${fv.toFixed(4)}</td><td style="color:${d >= -0.04 ? '#059669' : '#d97706'}">${d >= 0 ? '+' : ''}${d.toFixed(4)}</td></tr>`;
+      }).join('');
+      const roundRows = (fed.round_history || []).map(r =>
+        `<tr><td>Round ${r.round}</td><td>—</td><td>Acc ${r.accuracy.toFixed(4)}</td><td>${r.total_trees} trees</td></tr>`
+      ).join('');
+      el.fedClassTbody.innerHTML = classRows + roundRows;
+    }
+
+    if (fed.plot_url && el.fedPlotWrap && el.fedPlotImg) {
+      el.fedPlotImg.src = fed.plot_url;
+      el.fedPlotWrap.hidden = false;
+    }
+  } catch {
+    if (el.fedAuditBadge) el.fedAuditBadge.textContent = 'Run python src/federated.py to populate';
+  }
+}
+
+async function runFederatedSimulation() {
+  if (!el.btnFedSimulate) return;
+  const eps = parseFloat(el.fedEpsilonSelect?.value || '2.0');
+  const origLabel = el.btnFedSimulate.textContent;
+  el.btnFedSimulate.disabled = true;
+  el.btnFedSimulate.textContent = `Running DP ε=${eps}…`;
+  if (el.fedAuditBadge) el.fedAuditBadge.textContent = `⏳ Training 5 Non-IID edge nodes (3 rounds, DP ε=${eps})…`;
+  try {
+    const res = await fetch(API.fedSimulate, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ epsilon: eps }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.detail || res.statusText);
+    await loadFederatedSection(body);
+  } catch (err) {
+    if (el.fedAuditBadge) el.fedAuditBadge.textContent = `⚠️ ${err.message}`;
+  } finally {
+    el.btnFedSimulate.disabled = false;
+    el.btnFedSimulate.textContent = origLabel;
+  }
+}
+
+function _formatAiMarkdown(raw) {
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return esc(raw)
+    .replace(/^###\s+(.+)$/gm, '<h4 class="ai-md-h">$1</h4>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\n/g, '<br>');
+}
+
+async function refreshOllamaStatus() {
+  if (!el.aiStatusPill) return;
+  try {
+    const res = await fetch(API.aiStatus);
+    const info = await res.json();
+    if (info.online) {
+      el.aiStatusPill.textContent = `● Ollama Online (${info.models.length} models)`;
+      el.aiStatusPill.className = 'ai-status-pill ai-status-pill--online';
+      if (info.models.length && el.aiModelSelect) {
+        el.aiModelSelect.innerHTML = info.models
+          .map(m => `<option value="${m}">${m}</option>`)
+          .join('');
+      }
+    } else {
+      el.aiStatusPill.textContent = '○ Ollama Offline (run: ollama serve)';
+      el.aiStatusPill.className = 'ai-status-pill ai-status-pill--offline';
+    }
+  } catch {
+    el.aiStatusPill.textContent = '○ AI Status Unavailable';
+  }
+}
+
+async function explainWithOllama(question = null) {
+  if (!el.aiOutput) return;
+  if (!state.data) {
+    el.aiOutput.textContent = '⏳ Telemetry is still loading — please wait a second and try again.';
+    return;
+  }
+  const model = el.aiModelSelect?.value || 'llama3.2';
+  const aiBtns = [el.btnAiExplain, el.btnAiMitigate, el.btnAiDpi, el.btnAiAsk].filter(Boolean);
+  aiBtns.forEach(b => { b.disabled = true; });
+
+  const started = performance.now();
+  el.aiOutput.innerHTML = `<span class="ai-meta">🤖 Streaming live from local Ollama (<strong>${model}</strong> · 100% offline)…</span><div id="aiStreamBody"></div>`;
+  const bodyEl = $('#aiStreamBody', el.aiOutput);
+
+  try {
+    const res = await fetch(API.aiStream, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        question,
+        threat_level: state.data.threat_level,
+        total_flows: state.data.total_flows,
+        attack_count: state.data.attack_count,
+        avg_confidence: state.data.avg_confidence,
+        kill_chain: state.data.kill_chain || {},
+        events: (state.data.events || []).slice(0, 6),
+        pcap_info: state.data.pcap_info || null,
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errBody.detail || res.statusText);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let fullText = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      fullText += decoder.decode(value, { stream: true });
+      bodyEl.innerHTML = _formatAiMarkdown(fullText);
+    }
+    const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+    const meta = $('.ai-meta', el.aiOutput);
+    if (meta) meta.innerHTML = `✅ <strong>Ollama (${model})</strong> · ${elapsed}s · 100% local &amp; privacy-preserving`;
+  } catch (err) {
+    el.aiOutput.textContent = `⚠️ ${err.message}`;
+  } finally {
+    aiBtns.forEach(b => { b.disabled = false; });
+  }
 }
 
 // ─── 8. Render: model health dots ────────────────────────────
@@ -780,6 +1017,39 @@ function wireEvents() {
   el.btnExportCSV.addEventListener('click', exportCSV);
   el.btnExportPDF.addEventListener('click', exportPDF);
 
+  // Ollama AI explainer buttons
+  if (el.btnAiExplain) {
+    el.btnAiExplain.addEventListener('click', () => explainWithOllama(null));
+  }
+  if (el.btnAiMitigate) {
+    el.btnAiMitigate.addEventListener('click', () =>
+      explainWithOllama('Give concrete prioritized firewall rules, MQTT/CoAP ACLs, and host isolation steps for this attack.')
+    );
+  }
+  if (el.btnAiDpi) {
+    el.btnAiDpi.addEventListener('click', () =>
+      explainWithOllama('Explain the Deep Packet Inspection (DPI), IoT protocol risks, and Kill Chain progression observed.')
+    );
+  }
+  if (el.btnAiAsk) {
+    el.btnAiAsk.addEventListener('click', () => {
+      const q = el.aiQuestionInput?.value?.trim();
+      explainWithOllama(q || null);
+    });
+  }
+  if (el.aiQuestionInput) {
+    el.aiQuestionInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const q = el.aiQuestionInput.value.trim();
+        explainWithOllama(q || null);
+      }
+    });
+  }
+  if (el.btnFedSimulate) {
+    el.btnFedSimulate.addEventListener('click', runFederatedSimulation);
+  }
+
   // Keyboard escape closes modal
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeUpload();
@@ -791,10 +1061,12 @@ function wireEvents() {
 async function init() {
   wireEvents();
 
-  // Check model health in background
+  // Check model health, Ollama status & Federated metrics in background
   checkHealth().then(health => {
     renderModelHealth(health);
   });
+  refreshOllamaStatus();
+  loadFederatedSection();
 
   // Load demo data
   try {

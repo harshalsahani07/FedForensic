@@ -14,7 +14,7 @@
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
 
@@ -70,6 +70,14 @@
         <a href="#narrative" class="nav-item" data-section="narrative">
           <svg class="nav-icon" viewBox="0 0 20 20"><path d="M4 5h12M4 9h12M4 13h8" stroke-width="1.5" stroke-linecap="round"/></svg>
           Narrative
+        </a>
+        <a href="#aiAnalyst" class="nav-item" data-section="aiAnalyst">
+          <svg class="nav-icon" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6" stroke-width="1.5"/><path d="M8 9h.01M12 9h.01M7.5 12.5c1.2 1 3.8 1 5 0" stroke-width="1.5" stroke-linecap="round"/></svg>
+          Ollama AI
+        </a>
+        <a href="#federated" class="nav-item" data-section="federated">
+          <svg class="nav-icon" viewBox="0 0 20 20"><circle cx="10" cy="4" r="2.2" stroke-width="1.5"/><circle cx="4" cy="15" r="2.2" stroke-width="1.5"/><circle cx="16" cy="15" r="2.2" stroke-width="1.5"/><path d="M9 6L5 13M11 6l4 7M6.5 15h7" stroke-width="1.3"/></svg>
+          Federated
         </a>
       </nav>
 
@@ -149,12 +157,36 @@
 
         <!-- PCAP info bar (hidden unless PCAP was uploaded) -->
         <div class="pcap-bar" id="pcapBar" hidden>
-          <span class="pcap-bar__label">📡 PCAP Parsed</span>
+          <span class="pcap-bar__label">🔬 PCAP + DPI</span>
           <span class="pcap-metric" id="pcapFlows"></span>
           <span class="pcap-metric" id="pcapPkts"></span>
           <span class="pcap-metric" id="pcapProtos"></span>
           <span class="pcap-metric" id="pcapIPs"></span>
+          <span class="pcap-metric" id="pcapDpi"></span>
         </div>
+
+        <!-- Deep Packet Inspection (DPI) decoded frames table (shown on PCAP upload) -->
+        <section id="dpiPanel" class="panel dpi-panel" aria-label="Deep Packet Inspection" hidden>
+          <div class="panel__header">
+            <h3 class="panel-title">🔬 Deep Packet Inspection (DPI) — Decoded IoT & Payload Frames</h3>
+            <span class="section-badge" id="dpiBadge">0 verified</span>
+          </div>
+          <div class="table-scroll dpi-table-scroll">
+            <table class="alert-table">
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Destination</th>
+                  <th>Protocol</th>
+                  <th>Verified</th>
+                  <th>Decoded Payload / Topic / URI</th>
+                  <th>Payload Alerts</th>
+                </tr>
+              </thead>
+              <tbody id="dpiTbody"></tbody>
+            </table>
+          </div>
+        </section>
 
         <!-- ── Section: Stats ──────────────────────────────────── -->
         <section id="overview" class="stats-grid" aria-label="Key metrics">
@@ -273,6 +305,96 @@
 
         </div>
 
+        <!-- ── Section: Local Ollama AI Attack Explainer ─────── -->
+        <section id="aiAnalyst" class="panel ai-panel" aria-label="Ollama AI Attack Explainer">
+          <div class="panel__header">
+            <div class="ai-header-left">
+              <h3 class="panel-title">🤖 Ollama AI Attack Explainer</h3>
+              <span class="ai-status-pill" id="aiStatusPill">Checking Ollama…</span>
+            </div>
+            <div class="ai-controls">
+              <select class="table-filter" id="aiModelSelect" aria-label="Ollama model">
+                <option value="llama3.2">llama3.2</option>
+              </select>
+              <button class="btn btn--primary" id="btnAiExplain" type="button">Explain Attack</button>
+            </div>
+          </div>
+          <div class="ai-ask-row">
+            <input type="text" class="ai-input" id="aiQuestionInput"
+                   placeholder="Optional question (e.g., What MQTT/CoAP DPI signatures or firewall rules apply?)" />
+            <button class="btn btn--ghost" id="btnAiMitigate" type="button">Mitigations</button>
+            <button class="btn btn--ghost" id="btnAiDpi" type="button">DPI &amp; IoT Risk</button>
+            <button class="btn btn--ghost" id="btnAiAsk" type="button">Ask Ollama</button>
+          </div>
+          <div class="ai-output" id="aiOutput">
+            Click <strong>Explain Attack</strong> to generate a local, privacy-preserving explanation of the Kill Chain stages, alerts, and Deep Packet Inspection evidence using Ollama.
+          </div>
+        </section>
+
+        <!-- ── Section: Non-IID Federated Learning + DP ─────── -->
+        <section id="federated" class="panel fed-panel" aria-label="Federated Learning & Differential Privacy">
+          <div class="panel__header fed-header-wrap">
+            <div class="ai-header-left">
+              <h3 class="panel-title">🔗 Federated Learning &amp; Differential Privacy</h3>
+              <span class="section-badge" id="fedConfigBadge">Non-IID Class-Aware FedAvg</span>
+            </div>
+            <div class="ai-controls">
+              <select class="table-filter" id="fedEpsilonSelect" aria-label="Differential Privacy Epsilon">
+                <option value="0.5">ε = 0.5 (Strict Privacy)</option>
+                <option value="1.0">ε = 1.0 (High Privacy)</option>
+                <option value="2.0" selected>ε = 2.0 (Balanced)</option>
+                <option value="5.0">ε = 5.0 (High Accuracy)</option>
+              </select>
+              <button class="btn btn--primary" id="btnFedSimulate" type="button">⚡ Run 5-Node FedAvg + DP</button>
+            </div>
+          </div>
+          <div class="fed-audit-row">
+            <span class="ai-status-pill ai-status-pill--online" id="fedAuditBadge">Loading FL metrics…</span>
+          </div>
+
+          <div class="fed-metrics-grid" id="fedMetricsGrid"></div>
+
+          <div class="fed-tables-grid">
+            <div class="fed-subpanel">
+              <h4 class="fed-subtitle">🏭 Non-IID Edge Nodes — Local-Only Failure vs Federated Recovery</h4>
+              <div class="table-scroll">
+                <table class="alert-table">
+                  <thead>
+                    <tr>
+                      <th>Edge Node</th>
+                      <th>Rows</th>
+                      <th>Blind To</th>
+                      <th>Global Acc</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fedNodesTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="fed-subpanel">
+              <h4 class="fed-subtitle">📊 Centralized vs Federated F1 &amp; Round Convergence</h4>
+              <div class="table-scroll">
+                <table class="alert-table">
+                  <thead>
+                    <tr>
+                      <th>Class / Round</th>
+                      <th>Centralized</th>
+                      <th>Federated (DP)</th>
+                      <th>Δ / Trees</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fedClassTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="fed-plot-wrap" id="fedPlotWrap" hidden>
+            <img id="fedPlotImg" alt="Federated Learning vs Centralized Comparison Chart" />
+          </div>
+        </section>
+
         <footer class="page-footer">
           FedForensic · CIC-IoT 2023 · 7 ML Models · Lockheed Martin Kill Chain
         </footer>
@@ -281,6 +403,6 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

@@ -1,0 +1,58 @@
+{
+  "current_round": 4,
+  "expected_clients": 5,
+  "clients_submitted_this_round": [],
+  "global_trees": 200,
+  "round_history": [
+    {
+      "round": 1,
+      "participating_nodes": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "total_trees": 75,
+      "accuracy": 0.8281,
+      "f1": 0.8295,
+      "epsilon": 2.0,
+      "completed_at": "2026-11-30T21:49:19.129968"
+    },
+    {
+      "round": 2,
+      "participating_nodes": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "total_trees": 150,
+      "accuracy": 0.8444,
+      "f1": 0.8456,
+      "epsilon": 2.0,
+      "completed_at": "2026-11-30T21:49:20.050137"
+    },
+    {
+      "round": 3,
+      "participating_nodes": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "total_trees": 200,
+      "accuracy": 0.8498,
+      "f1": 0.8511,
+      "epsilon": 2.0,
+      "completed_at": "2026-11-30T21:49:20.953820"
+    }
+  ],
+  "privacy_audit": {
+    "raw_rows_transmitted": 0,
+    "raw_data_kept_on_edge_mb": 183.93,
+    "model_weights_received_mb": 35.58
+  }
+}

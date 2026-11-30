@@ -1,6 +1,8 @@
 # dashboard/server.py
 # FedForensic — FastAPI REST Backend
-# Start: uvicorn dashboard.server:app --host 0.0.0.0 --port 8501 --reload
+# Start: uvicorn dashboard.server:app --host 0.0.0.0 --port 8000 --reload
+# Web SOC UI:  http://localhost:8000
+# Streamlit:   http://localhost:8501  (run separately: streamlit run dashboard/app.py)
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ import pandas as pd
 import uvicorn
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 ROOT          = Path(__file__).resolve().parent.parent
@@ -27,6 +30,20 @@ WEB_DIR       = Path(__file__).resolve().parent / "web"
 
 sys.path.insert(0, str(ROOT))
 from src.parser import pcap_to_ml_features, get_pcap_summary, ML_FEATURES  # noqa: E402
+from src.llm_analyst import (  # noqa: E402
+    get_ollama_status,
+    build_forensic_context,
+    explain_attack_with_ollama,
+    stream_explain_with_ollama,
+)
+from src.federated import (  # noqa: E402
+    EDGE_NODE_PROFILES,
+    add_dp_noise_to_forest,
+    fedavg_random_forest,
+    train_local_model,
+)
+from sklearn.metrics import accuracy_score, f1_score, classification_report  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Domain knowledge: class names, kill chain metadata
@@ -48,6 +65,15 @@ KILL_CHAIN_META = {
 
 app = FastAPI(title="FedForensic API", version="1.0.0", docs_url="/api/docs")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def _no_cache_frontend(request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.endswith((".html", ".js", ".css")):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Model cache — loaded once on startup, shared for all requests
@@ -107,7 +133,8 @@ def _infer(df: pd.DataFrame, models: dict) -> pd.DataFrame:
     X.replace([np.inf, -np.inf], np.nan, inplace=True)
     X.fillna(0, inplace=True)
 
-    X_sc       = models["scaler"].transform(X)
+    # Keep as DataFrame so sklearn receives named features → no UserWarning
+    X_sc       = pd.DataFrame(models["scaler"].transform(X), columns=available)
     y_pred     = models["master"].predict(X_sc)
     y_proba    = models["master"].predict_proba(X_sc)
     confidence = y_proba.max(axis=1)
@@ -353,9 +380,190 @@ async def analyze_pcap(file: UploadFile = File(...)):
     return _build_response(events, "pcap", pcap_info=pcap_info)
 
 
+@app.get("/api/federated")
+def federated_summary():
+    """Return Non-IID Federated Learning + DP metrics and HTTP multi-process audit."""
+    fed_path = PROCESSED_DIR / "federated_results.json"
+    if not fed_path.exists():
+        raise HTTPException(404, "Federated results not found. Run `python src/federated.py` first.")
+
+    data = json.loads(fed_path.read_text(encoding="utf-8"))
+    http_path = PROCESSED_DIR / "fl_http_summary.json"
+    data["http_audit"] = (
+        json.loads(http_path.read_text(encoding="utf-8")) if http_path.exists() else None
+    )
+    plot_path = PROCESSED_DIR / "plot_11_federated_comparison.png"
+    data["plot_url"] = "/api/federated/plot" if plot_path.exists() else None
+    return data
+
+
+@app.get("/api/federated/plot")
+def federated_plot():
+    """Serve the Federated Learning comparison chart PNG."""
+    plot_path = PROCESSED_DIR / "plot_11_federated_comparison.png"
+    if not plot_path.exists():
+        raise HTTPException(404, "Federated comparison plot not found.")
+    return FileResponse(str(plot_path), media_type="image/png")
+
+
+class FederatedSimRequest(BaseModel):
+    epsilon: float = 2.0
+
+
+@app.post("/api/federated/simulate")
+def federated_simulate(req: FederatedSimRequest):
+    """
+    Run an interactive 3-round Non-IID FedAvg + Laplace DP evaluation across
+    the 5 isolated edge client CSVs using the requested privacy budget (epsilon).
+    """
+    if req.epsilon <= 0 or req.epsilon > 20:
+        raise HTTPException(400, "epsilon must be between 0.01 and 20.0")
+
+    clients_dir = ROOT / "data" / "clients"
+    x_test_path = PROCESSED_DIR / "X_test.csv"
+    y_test_path = PROCESSED_DIR / "y_test.csv"
+    fed_path    = PROCESSED_DIR / "federated_results.json"
+
+    if not clients_dir.exists() or not x_test_path.exists():
+        raise HTTPException(404, "Client datasets or X_test.csv not found. Run `python src/federated.py` first.")
+
+    X_test = pd.read_csv(x_test_path)
+    y_test = pd.read_csv(y_test_path).squeeze()
+    base_data = json.loads(fed_path.read_text(encoding="utf-8")) if fed_path.exists() else {}
+
+    node_frames = []
+    for prof in EDGE_NODE_PROFILES:
+        csv_p = clients_dir / f"{prof['slug']}.csv"
+        if not csv_p.exists():
+            raise HTTPException(404, f"Missing edge node file: {csv_p.name}")
+        df_n = pd.read_csv(csv_p)
+        node_frames.append((prof, df_n.drop(columns=["label"]), df_n["label"].astype(int)))
+
+    global_model = None
+    round_history = []
+    round_trees = [15, 15, 10]
+    for r_idx, nt in enumerate(round_trees, start=1):
+        noisy_batch = []
+        for prof, X_c, y_c in node_frames:
+            m = train_local_model(prof["node_id"], X_c, y_c, n_trees=nt, round_idx=r_idx, verbose=False)
+            noisy_batch.append(
+                add_dp_noise_to_forest(m, epsilon=req.epsilon, seed=1000 * r_idx + prof["node_id"])
+            )
+        global_model = fedavg_random_forest(noisy_batch, existing_global=global_model, n_classes=len(CLASS_NAMES))
+        y_pr = global_model.predict(X_test)
+        round_history.append({
+            "round": r_idx,
+            "total_trees": global_model.n_estimators,
+            "accuracy": round(float(accuracy_score(y_test, y_pr)), 4),
+            "f1": round(float(f1_score(y_test, y_pr, average="weighted", zero_division=0)), 4),
+        })
+
+    y_pred = global_model.predict(X_test)
+    acc_fed = round(float(accuracy_score(y_test, y_pred)), 4)
+    f1_fed  = round(float(f1_score(y_test, y_pred, average="weighted", zero_division=0)), 4)
+    rep_fed = classification_report(y_test, y_pred, target_names=CLASS_NAMES, output_dict=True, zero_division=0)
+
+    central_acc = base_data.get("centralized", {}).get("accuracy", 0.8820)
+    central_f1  = base_data.get("centralized", {}).get("f1", 0.8837)
+    local_nodes = base_data.get("local_nodes", [])
+    avg_local = float(np.mean([n["local_only_accuracy"] for n in local_nodes])) if local_nodes else 0.4458
+
+    updated = dict(base_data)
+    updated["config"] = {
+        **base_data.get("config", {}),
+        "epsilon": round(float(req.epsilon), 2),
+        "n_clients": len(node_frames),
+        "n_rounds": len(round_trees),
+        "total_trees": global_model.n_estimators,
+    }
+    updated["federated"] = {
+        "accuracy": acc_fed,
+        "f1": f1_fed,
+        "per_class": {cls: round(float(rep_fed[cls]["f1-score"]), 4) for cls in CLASS_NAMES if cls in rep_fed},
+    }
+    updated["round_history"] = round_history
+    updated["privacy_accuracy_tradeoff"] = {
+        "accuracy_delta": round(acc_fed - central_acc, 4),
+        "f1_delta": round(f1_fed - central_f1, 4),
+        "privacy_cost_pct": round(abs(central_acc - acc_fed) * 100, 2),
+        "avg_local_acc": round(avg_local, 4),
+        "federation_gain_pct": round((acc_fed - avg_local) * 100, 2),
+    }
+    updated["generated_at"] = datetime.now().isoformat()
+    fed_path.write_text(json.dumps(updated, indent=2), encoding="utf-8")
+
+    return federated_summary()
+
+
+class AIExplainRequest(BaseModel):
+    model: str = "llama3.2"
+    question: str | None = None
+    threat_level: str = "UNKNOWN"
+    total_flows: int = 0
+    attack_count: int = 0
+    avg_confidence: float = 0.0
+    kill_chain: dict = {}
+    events: list = []
+    pcap_info: dict | None = None
+
+
+@app.get("/api/ai/status")
+def ai_status():
+    """Check whether local Ollama daemon is online and return installed models."""
+    return get_ollama_status()
+
+
+@app.post("/api/ai/explain")
+def ai_explain(req: AIExplainRequest):
+    """Use local Ollama LLM to explain the current attack, DPI & FL telemetry."""
+    fed_path = PROCESSED_DIR / "federated_results.json"
+    fed_info = json.loads(fed_path.read_text(encoding="utf-8")) if fed_path.exists() else None
+
+    context = build_forensic_context(
+        kill_chain=req.kill_chain,
+        total_flows=req.total_flows,
+        attack_count=req.attack_count,
+        threat_level=req.threat_level,
+        avg_confidence=req.avg_confidence,
+        top_alerts=req.events[:6],
+        pcap_info=req.pcap_info,
+        federated_info=fed_info,
+    )
+    result = explain_attack_with_ollama(
+        model=req.model,
+        context=context,
+        question=req.question,
+    )
+    if not result.get("ok"):
+        raise HTTPException(503, result.get("error", "Ollama unavailable"))
+    return result
+
+
+@app.post("/api/ai/explain/stream")
+def ai_explain_stream(req: AIExplainRequest):
+    """Stream Ollama tokens live to the browser so responses appear immediately."""
+    fed_path = PROCESSED_DIR / "federated_results.json"
+    fed_info = json.loads(fed_path.read_text(encoding="utf-8")) if fed_path.exists() else None
+
+    context = build_forensic_context(
+        kill_chain=req.kill_chain,
+        total_flows=req.total_flows,
+        attack_count=req.attack_count,
+        threat_level=req.threat_level,
+        avg_confidence=req.avg_confidence,
+        top_alerts=req.events[:6],
+        pcap_info=req.pcap_info,
+        federated_info=fed_info,
+    )
+    return StreamingResponse(
+        stream_explain_with_ollama(model=req.model, context=context, question=req.question),
+        media_type="text/plain; charset=utf-8",
+    )
+
+
 # Serve the frontend — must be mounted LAST so API routes take priority
 app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="static")
 
 
 if __name__ == "__main__":
-    uvicorn.run("dashboard.server:app", host="0.0.0.0", port=8501, reload=True, reload_dirs=[str(ROOT)])
+    uvicorn.run("dashboard.server:app", host="0.0.0.0", port=8000, reload=True, reload_dirs=[str(ROOT)])

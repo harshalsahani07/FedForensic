@@ -1,0 +1,164 @@
+{
+  "config": {
+    "n_clients": 5,
+    "n_rounds": 3,
+    "trees_per_client": 40,
+    "total_trees": 200,
+    "epsilon": 2.0,
+    "dp_mechanism": "Laplace",
+    "partitioning": "Non-IID (Domain-Skewed IoT Profiles)",
+    "fl_algorithm": "Class-Aware FedAvg (Forest Fusion)",
+    "reference": "Sperl et al. 2022 \u2014 Federated Random Forests"
+  },
+  "centralized": {
+    "accuracy": 0.882,
+    "f1": 0.8837,
+    "per_class": {
+      "Benign": 0.8362,
+      "C2_Botnet": 0.9966,
+      "DDoS": 0.9983,
+      "Exfiltration": 0.833,
+      "LateralMovement": 0.8674,
+      "Reconnaissance": 0.85,
+      "WebAttack": 0.804
+    }
+  },
+  "federated": {
+    "accuracy": 0.8498,
+    "f1": 0.8511,
+    "per_class": {
+      "Benign": 0.8159,
+      "C2_Botnet": 0.9944,
+      "DDoS": 0.9974,
+      "Exfiltration": 0.7549,
+      "LateralMovement": 0.8389,
+      "Reconnaissance": 0.7364,
+      "WebAttack": 0.8199
+    }
+  },
+  "local_nodes": [
+    {
+      "node_id": 1,
+      "name": "Smart Home Router",
+      "desc": "Consumer IoT (Benign, C2/Mirai, DDoS)",
+      "n_rows": 48000,
+      "known_classes": [
+        "Benign",
+        "C2_Botnet",
+        "DDoS"
+      ],
+      "unseen_classes": [
+        "Exfiltration",
+        "LateralMovement",
+        "Reconnaissance",
+        "WebAttack"
+      ],
+      "local_only_accuracy": 0.4279,
+      "local_only_f1": 0.3203
+    },
+    {
+      "node_id": 2,
+      "name": "Web DMZ Gateway",
+      "desc": "Public edge (Benign, Recon, WebAttack)",
+      "n_rows": 48000,
+      "known_classes": [
+        "Benign",
+        "Reconnaissance",
+        "WebAttack"
+      ],
+      "unseen_classes": [
+        "C2_Botnet",
+        "DDoS",
+        "Exfiltration",
+        "LateralMovement"
+      ],
+      "local_only_accuracy": 0.381,
+      "local_only_f1": 0.236
+    },
+    {
+      "node_id": 3,
+      "name": "Industrial Factory LAN",
+      "desc": "OT/ICS subnet (Benign, Exfil, Lateral)",
+      "n_rows": 48000,
+      "known_classes": [
+        "Benign",
+        "Exfiltration",
+        "LateralMovement"
+      ],
+      "unseen_classes": [
+        "C2_Botnet",
+        "DDoS",
+        "Reconnaissance",
+        "WebAttack"
+      ],
+      "local_only_accuracy": 0.3783,
+      "local_only_f1": 0.228
+    },
+    {
+      "node_id": 4,
+      "name": "Smart Campus Edge",
+      "desc": "University IoT (Benign, DDoS, Recon)",
+      "n_rows": 48000,
+      "known_classes": [
+        "Benign",
+        "DDoS",
+        "Reconnaissance"
+      ],
+      "unseen_classes": [
+        "C2_Botnet",
+        "Exfiltration",
+        "LateralMovement",
+        "WebAttack"
+      ],
+      "local_only_accuracy": 0.4086,
+      "local_only_f1": 0.2473
+    },
+    {
+      "node_id": 5,
+      "name": "Hospital IoT Segment",
+      "desc": "Clinical edge (Benign, C2, Exfil, Lateral, Web)",
+      "n_rows": 88000,
+      "known_classes": [
+        "Benign",
+        "C2_Botnet",
+        "Exfiltration",
+        "LateralMovement",
+        "WebAttack"
+      ],
+      "unseen_classes": [
+        "DDoS",
+        "Reconnaissance"
+      ],
+      "local_only_accuracy": 0.6331,
+      "local_only_f1": 0.5431
+    }
+  ],
+  "round_history": [
+    {
+      "round": 1,
+      "total_trees": 75,
+      "accuracy": 0.8281,
+      "f1": 0.8295
+    },
+    {
+      "round": 2,
+      "total_trees": 150,
+      "accuracy": 0.8444,
+      "f1": 0.8456
+    },
+    {
+      "round": 3,
+      "total_trees": 200,
+      "accuracy": 0.8498,
+      "f1": 0.8511
+    }
+  ],
+  "privacy_accuracy_tradeoff": {
+    "accuracy_delta": -0.0322,
+    "f1_delta": -0.0326,
+    "privacy_cost_pct": 3.22,
+    "avg_local_acc": 0.4458,
+    "federation_gain_pct": 40.4
+  },
+  "generated_at": "2026-11-30T22:56:43.549166"
+}

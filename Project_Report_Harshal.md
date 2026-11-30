@@ -1,4 +1,4 @@
-﻿# FedForensic
+# FedForensic
 ## Project Report - August 2026
 
 **Submitted by:** Harshal
@@ -555,7 +555,48 @@ if sys.stdout.encoding != 'utf-8':
 
 ---
 
-## 13. Current Status and Next Steps
+## 13. Phase 6 & 7: Federated Learning, Differential Privacy, Live Capture & Related Work
+
+### Federated Learning & Differential Privacy (Phase 7)
+
+To implement genuine distributed, privacy-preserving IoT forensics where raw packet captures never leave edge gateways, `src/federated.py`, `src/fl_server.py`, and `src/fl_client.py` partition traffic across **5 heterogeneous (Non-IID) IoT edge nodes** (`data/clients/node_*.csv`) running as **separate OS processes** communicating over HTTP (`127.0.0.1:8001`):
+
+- **Non-IID Client Isolation Proof:**
+  - Node 1 (Smart Home Router — Benign, C2_Botnet, DDoS): **42.79%** global test accuracy alone
+  - Node 2 (Web DMZ Gateway — Benign, Reconnaissance, WebAttack): **38.10%** alone
+  - Node 3 (Industrial LAN — Benign, Exfiltration, LateralMovement): **37.83%** alone
+  - Node 4 (Smart Campus Edge — Benign, DDoS, Reconnaissance): **40.86%** alone
+  - Node 5 (Hospital IoT Segment — Benign, C2, Exfil, Lateral, Web): **63.31%** alone
+  - **Average isolated node accuracy: 44.58%** (blind to unseen attacks)
+
+- **Class-Aware FedAvg (Forest Fusion) + Laplace Differential Privacy (epsilon = 2.0) over 3 HTTP rounds:**
+
+| Metric | Avg Isolated Node | Non-IID Federated + DP (HTTP, 3 rounds) | Centralized Upper Bound |
+|---|---|---|---|
+| Test Accuracy (70,000 flows) | 44.58% | **84.98%** (**+40.40%** gain) | 88.20% |
+| Weighted F1 Score | — | **85.11%** | 88.37% |
+| Raw Traffic Shared to Server | N/A | **0 rows (183.93 MB kept on edges)** | 280,000 rows |
+| Model Weights Uploaded | — | **35.58 MB across 3 HTTP rounds** | — |
+
+Round convergence: Round 1 (75 trees): **82.81%** -> Round 2 (150 trees): **84.44%** -> Round 3 (200 trees): **84.98%**.
+
+### Live Capture & IoT Protocol Support
+
+- **MQTT (1883/8883) & CoAP (5683/5684) detection** in `src/parser.py` (`_is_mqtt`, `_is_coap`, keep-alive IAT regularity and small UDP datagram heuristics).
+- **Live packet sniffer** in `src/sniffer.py` capturing live traffic with Scapy and feeding extracted flows into the Master RF classifier.
+- **Dual dashboards**: Streamlit (`dashboard/app.py`, port 8501) + FastAPI SOC dashboard (`dashboard/server.py`, port 8000), containerized with `Dockerfile` and `docker-compose.yml`.
+
+### Related Work Comparison
+
+| System / Paper | Method | Dataset | Reported F1 | Key Limitation vs FedForensic |
+|---|---|---|---|---|
+| DeepFed (2021) | Federated CNN + GRU | Industrial CPS / Modbus | ~0.91 (binary/domain-specific) | No Kill Chain attack timeline reconstruction |
+| FedIDS (2022) | Federated Averaging IDS | CIC-IDS 2017 | ~0.84 | Older enterprise traffic; no IoT protocols or DP |
+| **FedForensic (Ours, 2026)** | **FedAvg Forest Fusion + Laplace DP + 7 Specialist ML Models + Isolation Forest** | **CIC-IoT 2023 (47M rows)** | **0.913 (Master) / 0.863 (Fed+DP)** | **Simulated edge clients (single-host Python)** |
+
+---
+
+## 14. Current Status and Next Steps
 
 | Phase   | Description                                     | Status   |
 |---------|-------------------------------------------------|----------|
@@ -564,7 +605,8 @@ if sys.stdout.encoding != 'utf-8':
 | Phase 3 | 7 ML models + master - trained, saved, evaluated| DONE     |
 | Phase 4 | Timeline engine, kill chain, narrative generator| DONE     |
 | Phase 5 | Streamlit dashboard, 4 charts, PDF export       | DONE     |
-| Phase 6 | MQTT/CoAP, live capture, Docker, README, demo   | PLANNED  |
+| Phase 6 | MQTT/CoAP, FastAPI SOC, Docker, pytest suite    | DONE     |
+| Phase 7 | Federated Learning (FedAvg + DP), Live Sniffer  | DONE     |
 
 ---
 

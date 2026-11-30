@@ -1,5 +1,5 @@
-﻿# 🧠 PROJECT BRAIN — FedForensic
-> **Last Updated:** Phase 5 — Dashboard VALIDATED ✅ (2026-09-02)
+# 🧠 PROJECT BRAIN — FedForensic
+> **Last Updated:** Phase 7 — ALL COMPLETE ✅ (2026-11-30) — Federated Learning (FedAvg + DP) & Live Sniffer added
 > **For AI Assistants:** Read this entire file before helping. It contains full context about the project, current status, decisions made, and what to do next.
 
 ---
@@ -235,13 +235,16 @@ The timeline engine will map detected events to these stages and reconstruct the
 - [x] Auto-loads demo data when no CSV uploaded
 - [x] End-to-end validated: 1,700 flows → 6/6 kill chain stages, 86.9% avg confidence
 
-### Phase 6 — Polish + IoT ⬜ IN PROGRESS
-- [ ] Expand src/parser.py — PCAP file support (currently minimal stub)
-- [ ] Add MQTT/CoAP protocol parsing
-- [ ] Write full README.md with setup instructions + screenshots
-- [ ] Update Project.md to final state
-- [ ] Record demo video
-- [ ] Optional: Docker container
+### Phase 6 — Polish + IoT ✅ COMPLETE (2026-11-30)
+- [x] Expand src/parser.py — Full PCAP flow extraction (393+ lines) ✅ Done
+- [x] Write full README.md with setup instructions + architecture ✅ Done
+- [x] Add automated test suite (tests/test_pipeline.py + tests/test_api.py — 72 tests) ✅ Done
+- [x] Fix FastAPI port conflict (server.py now on 8000, Streamlit on 8501) ✅ Done
+- [x] Suppress sklearn feature-name UserWarning (DataFrame-based transform) ✅ Done
+- [x] Add MQTT/CoAP IoT protocol parsing in src/parser.py ✅ Done
+- [x] Add Dockerfile + docker-compose.yml for containerized deployment ✅ Done
+- [x] Update Project.md to final state ✅ Done
+- [ ] Record demo video (optional — do manually)
 
 ---
 
@@ -276,14 +279,26 @@ The timeline engine will map detected events to these stages and reconstruct the
 | File | Purpose | Status |
 |---|---|---|
 | `src/explore.py` | Dataset exploration, label mapping, plots | ✅ Complete |
-| `src/parser.py` | PCAP file reader using scapy | ⚠️ Minimal stub — needs expansion |
+| `src/parser.py` | PCAP reader — 35 ML features + wire-level DPI (MQTT/CoAP/HTTP/payloads) | ✅ Complete (Phase 7) |
+| `src/llm_analyst.py` | Local Ollama AI forensics explainer (zero cloud upload) | ✅ Complete (Phase 7) |
 | `src/features.py` | Feature engineering pipeline (313 lines) | ✅ Complete |
 | `src/models.py` | All 7 ML models + master model (539 lines) | ✅ Complete |
 | `src/timeline.py` | Kill chain + timeline reconstruction (556 lines) | ✅ Complete |
-| `src/regen_narrative.py` | Regenerates narrative from attack_events.csv | ✅ Complete |
-| `dashboard/app.py` | Streamlit dashboard (786 lines) | ✅ Complete + Validated |
+| `src/federated.py` | Non-IID Class-Aware FedAvg Forest Fusion + Laplace DP (ε=2.0) | ✅ Complete (Phase 7) |
+| `src/fl_server.py` | FastAPI FL aggregation server (port 8001, HTTP weights-only) | ✅ Complete (Phase 7) |
+| `src/fl_client.py` | Independent edge client OS process (isolated CSV or live PCAP) | ✅ Complete (Phase 7) |
+| `src/run_federated_demo.py` | Launches 1 FL server + 5 isolated HTTP client processes | ✅ Complete (Phase 7) |
+| `src/sniffer.py` | Live Scapy packet sniffer → 35 features → threat alerts | ✅ Complete (Phase 7) |
+| `dashboard/server.py` | Unified FastAPI REST API + SOC backend (port 8000) | ✅ Complete (Phase 7) |
+| `dashboard/web/` | Integrated HTML/CSS/JS SOC UI (Kill Chain, DPI, Ollama, Federated) | ✅ Complete (Phase 7) |
+| `tests/test_pipeline.py` | 43 ML pipeline unit tests | ✅ Complete (Phase 6) |
+| `tests/test_api.py` | FastAPI integration tests (mock models) | ✅ Complete (Phase 6) |
+| `tests/test_federated.py` | Non-IID FL, DP, HTTP FL server, Sniffer & MQTT/CoAP tests | ✅ Complete (Phase 7) |
+| `pytest.ini` | Pytest configuration + markers | ✅ Complete (Phase 6) |
+| `Dockerfile` | Multi-stage container build (non-root, healthcheck) | ✅ Complete (Phase 6) |
+| `docker-compose.yml` | Runs both dashboards side-by-side | ✅ Complete (Phase 6) |
 | `generate_report.py` | Markdown project report generator (648 lines) | ✅ Complete |
-| `models/model_master.joblib` | Master multi-class RF model (413MB) | ✅ Saved |
+| `models/model_master.joblib` | Master multi-class RF model (85MB) | ✅ Saved |
 | `data/processed/attack_events.csv` | 1,187 demo attack events | ✅ Generated |
 | `data/processed/kill_chain_summary.json` | Kill chain summary for dashboard | ✅ Generated |
 | `data/processed/attack_narrative.txt` | Human-readable attack story | ✅ Generated |
@@ -316,17 +331,26 @@ After completing each task, update:
 
 ## 🚀 Current Status & Next Action
 
-**Current Phase:** Phase 6 — Polish + IoT
-**Last Completed Step:** Phase 5 dashboard fully validated end-to-end (2026-09-02).
-- 1,700 flows classified from test_traffic_for_upload.csv
-- 6/6 kill chain stages detected, 86.9% average model confidence
-- PDF export, CSV export, demo auto-load — all working
-**Next Action:** Expand `src/parser.py` for real PCAP support + write README.md
+**Current Phase:** Phase 7 — ✅ COMPLETE (2026-11-30)
+**All phases done.** FedForensic now implements privacy-preserving Federated Learning (FedAvg + Laplace DP), live sniffing, Kill Chain reconstruction, IoT protocol support, dual dashboards, Docker, and automated tests.
 
-```bash
-# Run the dashboard
+**What was completed in Phase 7:**
+- ✅ `src/federated.py` — Non-IID domain-skewed partitioning across 5 edge profiles (`data/clients/node_*.csv`), proving solo nodes average **44.58%** accuracy while 3-round Class-Aware FedAvg + Laplace DP (ε=2.0) achieves **84.98%** (**+40.40%** gain vs solo nodes, 3.22% privacy cost vs 88.20% centralized)
+- ✅ `src/fl_server.py` + `src/fl_client.py` + `src/run_federated_demo.py` — Real 6-process HTTP Federated Learning over FastAPI (`127.0.0.1:8001`), transmitting **0 raw rows** (`183.93 MB` raw kept private on edges, `35.58 MB` DP-noised weights uploaded); supports `--pcap` for independent local PCAP captures
+- ✅ Unified single dashboard on port `8000` (`dashboard/server.py` + `dashboard/web/`) — integrated Kill Chain, DPI decoded payload table, Ollama AI explainer, and Non-IID Federated Learning panel (removed redundant Streamlit UI)
+
+**Next / only remaining item:** Push to GitHub and record the demo video (manual steps).
+
+```powershell
+# Run the unified SOC dashboard (http://localhost:8000)
 venv\Scripts\activate
-streamlit run dashboard\app.py
+uvicorn dashboard.server:app --host 0.0.0.0 --port 8000 --reload
+
+# Run all tests
+.\venv\Scripts\python -m pytest tests\ -v
+
+# Docker (single unified SOC container on port 8000)
+docker compose up --build
 ```
 
 ---
