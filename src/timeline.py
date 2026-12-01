@@ -2,7 +2,6 @@
 # Phase 4 — Attack Timeline Reconstruction Engine
 # Goal: Take ML model predictions → reconstruct full attack story
 # Uses Lockheed Martin Cyber Kill Chain model (7 stages)
-# Author: Harshal
 
 import pandas as pd
 import numpy as np

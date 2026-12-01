@@ -5,10 +5,8 @@
 #
 # Design
 # ------
-# Starlette 1.2 requires httpx2 for TestClient — to stay dependency-free and
-# fast, we test the server's Python functions directly (no HTTP round-trip).
-# This is better practice anyway: we isolate the actual business logic from
-# the transport layer. All 29 tests run in < 5 seconds.
+# Core tests call the server functions directly. Evidence route tests use
+# httpx's in-process ASGI transport without starting a network listener.
 #
 # What is tested:
 #   - _infer()           : scaler → master model → DataFrame of events
@@ -18,13 +16,17 @@
 #   - API route signatures: imports, endpoint functions exist and are callable
 #   - Edge cases         : empty input, too few features, unknown class indices
 
+import asyncio
+import hashlib
 import io
 import json
 import os
 import sys
+import warnings
 import pytest
 import numpy as np
 import pandas as pd
+import httpx
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -117,7 +119,8 @@ class TestServerImports:
         from dashboard.server import app
         paths = [r.path for r in app.routes]
         assert "/api/health" in paths
-        assert "/api/demo"   in paths
+        assert "/api/demo" not in paths
+        assert "/api/demo/pcap" not in paths
 
     def test_analyze_route_exists(self):
         from dashboard.server import app
@@ -140,6 +143,29 @@ class TestServerImports:
 
     def test_load_models_function_importable(self):
         from dashboard.server import _load_models  # noqa: F401
+
+    def test_dashboard_loads_only_the_two_upload_classifiers(self, monkeypatch, tmp_path):
+        from dashboard import server
+
+        for filename in ("model_federated.joblib", "model_ddos.joblib"):
+            (tmp_path / filename).touch()
+        loaded = []
+
+        def record_load(path):
+            loaded.append(path.name)
+            return object()
+
+        monkeypatch.setattr(server, "_models", {})
+        monkeypatch.setattr(server, "MODELS_DIR", tmp_path)
+        monkeypatch.setattr(server.joblib, "load", record_load)
+        monkeypatch.setattr(server, "load_federated_model", record_load)
+        monkeypatch.setattr(server, "load_detection_profiles", lambda *_: {})
+
+        server._load_models()
+        assert loaded == ["model_master.joblib", "scaler.joblib", "label_encoder.joblib", "model_federated.joblib"]
+        status = server.health()
+        assert status["total_models"] == 2
+        assert status["master_loaded"] and status["federated_loaded"]
 
 
 # ---------------------------------------------------------------------------
@@ -243,7 +269,6 @@ class TestBuildResponse:
         from dashboard.server import _build_response
         assert _build_response(self._make_events(), "csv")["source"] == "csv"
         assert _build_response(self._make_events(), "pcap")["source"] == "pcap"
-        assert _build_response(self._make_events(), "demo")["source"] == "demo"
 
     def test_attack_plus_benign_equals_total(self):
         from dashboard.server import _build_response
@@ -359,8 +384,8 @@ class TestGenerateNarrative:
 # 5. Demo data files — correctness checks
 # ---------------------------------------------------------------------------
 
-class TestDemoDataFiles:
-    """Verify the pre-computed demo data that the /api/demo endpoint serves."""
+class TestTimelineArtifacts:
+    """Verify the saved outputs of the timeline pipeline."""
 
     def test_attack_events_csv_exists(self):
         path = os.path.join(ROOT, "data", "processed", "attack_events.csv")
@@ -405,3 +430,191 @@ class TestDemoDataFiles:
                   encoding="utf-8") as f:
             text = f.read()
         assert len(text.strip()) > 100
+
+
+class TestEvidenceAnalysis:
+    @pytest.fixture
+    def client_request(self, monkeypatch):
+        from dashboard import server
+
+        monkeypatch.setattr(server, "_load_models", lambda: MOCK_MODELS)
+
+        def request(method, path, **kwargs):
+            async def send():
+                transport = httpx.ASGITransport(app=server.app, client=("127.0.0.1", 12345))
+                async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+                    return await client.request(method, path, **kwargs)
+
+            return asyncio.run(send())
+
+        return request
+
+    def test_demo_fixture_decodes_wire_protocols_and_alerts(self, tmp_path):
+        from generate_demo_pcap import DEMO_PCAP, generate_demo_pcap
+        from src.parser import get_pcap_summary, pcap_to_ml_features
+
+        regenerated = generate_demo_pcap(tmp_path / DEMO_PCAP.name)
+        assert regenerated.read_bytes() == DEMO_PCAP.read_bytes()
+        df = pcap_to_ml_features(str(regenerated))
+        summary = get_pcap_summary(df)
+        assert summary["mqtt_dpi_verified"] == 1
+        assert summary["coap_dpi_verified"] == 1
+        assert summary["http_dpi_verified"] == 1
+        assert summary["mqtt_topics"] == ["$SYS/#", "factory/plc/cmd"]
+        assert summary["coap_uris"] == ["/firmware/ota"]
+        assert "MQTT wildcard recon ($SYS/#)" in summary["dpi_alerts"]
+        decoded = {row["protocol"]: row["detail"] for row in summary["dpi_flows_preview"]}
+        assert "CONNECT client=sensor-gw-1" in decoded["MQTT"]
+        assert "PUBLISH factory/plc/cmd" in decoded["MQTT"]
+        assert "CON POST /firmware/ota" in decoded["CoAP"]
+        assert decoded["HTTP"].startswith("GET ")
+
+    def test_federated_inference_and_evidence_metadata(self, monkeypatch, client_request):
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.preprocessing import StandardScaler
+        from dashboard import server
+        from src.federated import FederatedForestClassifier
+
+        df = _make_df(21)
+        scaler = StandardScaler().fit(df)
+        scaled = pd.DataFrame(scaler.transform(df), columns=df.columns)
+        labels = np.full(len(df), 2)
+        local = RandomForestClassifier(n_estimators=2, random_state=1).fit(scaled, labels)
+        federated = FederatedForestClassifier([local])
+        models = {**MOCK_MODELS, "scaler": scaler, "federated": federated}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            events = server._infer(df, models, model_mode="federated")
+        assert events["predicted"].tolist() == ["DDoS"] * len(df)
+
+        monkeypatch.setattr(server, "_load_models", lambda: models)
+        content = df.to_csv(index=False).encode()
+        response = client_request("POST", "/api/analyze?model_mode=federated",
+                                  files={"file": ("Traffic.CSV", content, "text/csv")})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["filename"] == "Traffic.CSV"
+        assert result["evidence_sha256"] == hashlib.sha256(content).hexdigest()
+        assert result["model_mode"] == "federated"
+        assert result["federated_agreement_pct"] == 14.29
+
+    def test_uploaded_pcap_reports_the_file_evidence(self, client_request):
+        from generate_demo_pcap import DEMO_PCAP
+
+        upload = client_request("POST", "/api/analyze/pcap",
+                                files={"file": (DEMO_PCAP.name, DEMO_PCAP.read_bytes())})
+        assert upload.status_code == 200
+        result = upload.json()
+        assert result["source"] == "pcap"
+        assert result["filename"] == DEMO_PCAP.name
+        assert result["evidence_sha256"] == hashlib.sha256(DEMO_PCAP.read_bytes()).hexdigest()
+        assert result["pcap_info"]["dpi_verified"] == 3
+        assert result["model_mode"] == "master"
+        assert result["federated_agreement_pct"] is None
+        assert result["events"][0]["timestamp"].endswith("+00:00")
+
+    def test_missing_federated_model_is_reported(self, client_request):
+        from generate_demo_pcap import DEMO_PCAP
+
+        response = client_request("POST", "/api/analyze/pcap?model_mode=federated",
+                                  files={"file": (DEMO_PCAP.name, DEMO_PCAP.read_bytes())})
+        assert response.status_code == 503
+        assert "unavailable" in response.json()["detail"]
+
+    def test_live_capture_route_is_removed(self, client_request):
+        response = client_request("POST", "/api/capture/live")
+        assert response.status_code in {404, 405}
+
+    @pytest.mark.parametrize(("upstream", "expected"), [
+        ([{"message": {"content": "Review the DPI evidence."}}, {"done": True}],
+         [{"text": "Review the DPI evidence."}]),
+        ([{"error": "model could not be loaded"}], [{"error": "model could not be loaded"}]),
+        ([{"done": True}], [{"error": "Ollama returned an empty response."}]),
+    ])
+    def test_ollama_stream_uses_installed_model_and_reports_progress(
+        self, monkeypatch, client_request, upstream, expected
+    ):
+        from dashboard import server
+        from src import llm_analyst
+
+        monkeypatch.setattr(server, "get_ollama_status", lambda: {"online": True, "models": ["qwen2.5:14b"]})
+
+        class OllamaResponse:
+            ok = True
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def iter_lines(self, decode_unicode):
+                return (json.dumps(event) for event in upstream)
+
+        def post(url, *, json, stream, timeout):
+            assert json["model"] == "qwen2.5:14b"
+            assert json["stream"] and stream
+            return OllamaResponse()
+
+        monkeypatch.setattr(llm_analyst.requests, "post", post)
+        response = client_request("POST", "/api/ai/explain/stream", json={})
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/x-ndjson"
+        assert [json.loads(line) for line in response.text.splitlines()] == expected
+
+    def test_ollama_stream_requires_an_installed_model(self, monkeypatch, client_request):
+        from dashboard import server
+
+        monkeypatch.setattr(server, "get_ollama_status", lambda: {"online": True, "models": []})
+        response = client_request("POST", "/api/ai/explain/stream", json={})
+        assert response.status_code == 503
+        assert "Install a local model" in response.json()["detail"]
+
+
+class TestModelAssessment:
+    def test_calibrated_scores_keep_supported_predictions_and_abstain_on_unknowns(self):
+        from src.model_assessment import assess_predictions
+
+        features = pd.DataFrame({"Weight": [0.5, 0.5, 1.5]})
+        profile = {
+            "bounds": {"min": {"Weight": 0.0}, "max": {"Weight": 1.0}},
+            "validated_input": "csv",
+            "score_knots": [0.0, 1.0],
+            "accuracy_knots": [0.0, 0.9],
+            "threshold": 0.8,
+        }
+        scores = np.array([1.0, 0.5, 1.0])
+        calibrated, reasons = assess_predictions(features, scores, profile)
+        np.testing.assert_allclose(calibrated, [0.9, 0.45, 0.9])
+        assert reasons.tolist() == ["", "low_confidence", "outside_training_range"]
+        _, capture_reasons = assess_predictions(features, scores, profile, input_kind="capture")
+        assert capture_reasons.tolist() == ["unvalidated_input", "unvalidated_input", "outside_training_range"]
+
+    def test_model_alert_counts_exclude_inconclusive_flows(self):
+        from dashboard.server import _build_response, _infer
+
+        df = _make_df(10)
+        models = {**MOCK_MODELS, "detection_profiles": {}}
+        result = _build_response(_infer(df, models), "pcap")
+        assert result["attack_count"] == result["benign_count"] == 0
+        assert result["inconclusive_count"] == result["total_flows"] == 10
+        assert result["threat_level"] == "REVIEW"
+        assert result["kill_chain"] == {}
+        assert result["review_reasons"] == {"profile_unavailable": 10}
+        assert all(event["stage"] == 0 and event["candidate"] in CLASS_NAMES for event in result["events"])
+
+    def test_real_models_keep_pcap_dpi_without_reporting_unvalidated_attacks(self):
+        from fastapi import UploadFile
+        from dashboard.server import analyze_pcap
+        from generate_demo_pcap import DEMO_PCAP
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            for mode in ("master", "federated"):
+                upload = UploadFile(file=io.BytesIO(DEMO_PCAP.read_bytes()), filename=DEMO_PCAP.name)
+                result = asyncio.run(analyze_pcap(upload, model_mode=mode))
+                assert result["pcap_info"]["dpi_verified"] == 3
+                assert result["attack_count"] == result["stages_detected"] == 0
+                assert result["inconclusive_count"] == result["total_flows"]
+                assert result["threat_level"] == "REVIEW"
+                assert "profile_unavailable" not in result["review_reasons"]

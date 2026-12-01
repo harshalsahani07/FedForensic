@@ -1,5 +1,5 @@
 # tests/test_federated.py
-# FedForensic — Unit & Artifact Tests for Phase 7 (Non-IID FL + DP + HTTP Server + Live Sniffer + IoT Ports)
+# FedForensic — Unit & Artifact Tests for Phase 7 (Non-IID FL + DP + HTTP Server + IoT Ports)
 # Run:  pytest tests/test_federated.py -v
 # Author: Harshal
 
@@ -27,8 +27,7 @@ from src.federated import (
     split_into_clients,
     train_local_model,
 )
-from src.parser import ML_FEATURES, compute_flow_features, get_pcap_summary
-from src.sniffer import analyze_packet_batch, packet_to_flow_record
+from src.parser import ML_FEATURES, compute_flow_features, get_pcap_summary, pcap_to_ml_features
 
 
 # ---------------------------------------------------------------------------
@@ -40,21 +39,6 @@ def _synthetic_dataset(n_rows: int = 210, n_classes: int = 7, seed: int = 0):
     X = pd.DataFrame(rng.normal(size=(n_rows, len(ML_FEATURES))), columns=ML_FEATURES)
     y = pd.Series([i % n_classes for i in range(n_rows)])
     return X, y
-
-
-class _StubScaler:
-    def transform(self, X):
-        return np.asarray(X, dtype=float)
-
-
-class _StubMaster:
-    classes_ = list(range(7))
-
-    def predict(self, X):
-        return np.array([i % 7 for i in range(len(X))])
-
-    def predict_proba(self, X):
-        return np.full((len(X), 7), 1.0 / 7.0)
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +188,7 @@ class TestFederatedArtifacts:
 
 
 # ---------------------------------------------------------------------------
-# 4. Deep Packet Inspection (DPI), Live Sniffer & Ollama AI Analyst Tests
+# 4. Deep Packet Inspection (DPI) & Ollama AI Analyst Tests
 # ---------------------------------------------------------------------------
 
 def _build_mqtt_connect(client_id: str = "sensor-gw-1") -> bytes:
@@ -236,7 +220,7 @@ def _build_coap_post(segments: list, payload: bytes = b"") -> bytes:
     return bytes(hdr)
 
 
-class TestDPIAndSniffer:
+class TestDPI:
     def test_mqtt_and_coap_dpi_on_nonstandard_ports(self):
         # Use non-standard TCP port 9999 & UDP port 9000 to prove real DPI (not port heuristics)
         mqtt_key = ("192.168.1.50", "192.168.1.10", 6, 49152, 9999)
@@ -285,26 +269,20 @@ class TestDPIAndSniffer:
         assert "/firmware/ota" in summary["coap_uris"]
         assert "Shell/Botnet command" in summary["dpi_alerts"]
 
-    def test_sniffer_batch_analysis_with_scapy_packets_and_dpi(self):
-        from scapy.all import IP, TCP, UDP
+    def test_pcap_analysis_with_scapy_packets_and_dpi(self, tmp_path):
+        from scapy.all import IP, TCP, UDP, wrpcap
 
         p1 = IP(src="10.0.0.5", dst="10.0.0.1") / TCP(sport=12345, dport=1883, flags="PA") / _build_mqtt_publish("home/lock", "unlock")
         p1.time = 1000.0
         p2 = IP(src="10.0.0.6", dst="10.0.0.1") / UDP(sport=22222, dport=5683) / _build_coap_post(["sensors", "temp"])
         p2.time = 1000.5
 
-        parsed = packet_to_flow_record(p1)
-        assert parsed is not None
-        assert parsed[0][2] == 6
-
-        df = analyze_packet_batch(
-            [p1, p2],
-            models={"master": _StubMaster(), "scaler": _StubScaler()},
-        )
+        path = tmp_path / "iot.pcap"
+        wrpcap(str(path), [p1, p2])
+        df = pcap_to_ml_features(str(path))
         assert len(df) == 2
         for col in ML_FEATURES:
             assert col in df.columns
-        assert set(["predicted", "confidence", "kill_chain_stage", "severity"]).issubset(df.columns)
         assert int(df["_is_mqtt"].sum()) == 1
         assert int(df["_is_coap"].sum()) == 1
         assert int(df["_dpi_verified"].sum()) == 2

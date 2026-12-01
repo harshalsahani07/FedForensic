@@ -7,12 +7,10 @@
 
 // ─── 1. Constants ────────────────────────────────────────────
 const API = {
-  demo:          '/api/demo',
   analyzeCsv:    '/api/analyze',
   analyzePcap:   '/api/analyze/pcap',
   health:        '/api/health',
   aiStatus:      '/api/ai/status',
-  aiExplain:     '/api/ai/explain',
   aiStream:      '/api/ai/explain/stream',
   federated:     '/api/federated',
   fedSimulate:   '/api/federated/simulate',
@@ -26,6 +24,7 @@ const THREAT_COLORS = {
   Exfiltration:    '#3b82f6',
   DDoS:            '#ef4444',
   Benign:          '#10b981',
+  Inconclusive:    '#a16207',
 };
 
 const THREAT_LABELS = {
@@ -48,10 +47,21 @@ const LEVEL_COLORS = {
   HIGH:     '#f97316',
   MEDIUM:   '#f59e0b',
   LOW:      '#10b981',
+  REVIEW:   '#a16207',
 };
+
+const REVIEW_LABELS = {
+  outside_training_range: 'Outside training range',
+  low_confidence: 'Below calibrated cutoff',
+  unvalidated_input: 'Model not validated on packet captures',
+  profile_unavailable: 'Calibration profile unavailable',
+};
+
+const MODEL_LABELS = { master: 'Centralized RF', federated: 'Federated + DP' };
 
 // ─── 2. Application state ────────────────────────────────────
 const state = {
+  analysisBusy: false,
   data:       null,          // current API response
   allEvents:  [],            // full events array (capped at 500)
   filtered:   [],            // events after filter applied
@@ -68,9 +78,12 @@ const $$ = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
 const el = {
   threatBadge:      $('#threatBadge'),
   threatLabel:      $('#threatLabel'),
-  dataSourceBadge:  $('#dataSourceBadge'),
   dataSourceLabel:  $('#dataSourceLabel'),
   timestamp:        $('#analysisTimestamp'),
+  analysisModel:    $('#analysisModel'),
+  evidenceBadge:    $('#evidenceBadge'),
+  analysisError:    $('#analysisError'),
+  modelMode:        $('#modelMode'),
   modelList:        $('#modelList'),
   statThreat:       $('#statThreat'),
   statFlows:        $('#statFlows'),
@@ -104,6 +117,7 @@ const el = {
   dpiTbody:         $('#dpiTbody'),
   aiStatusPill:     $('#aiStatusPill'),
   aiModelSelect:    $('#aiModelSelect'),
+  btnAiStatus:      $('#btnAiStatus'),
   aiQuestionInput:  $('#aiQuestionInput'),
   btnAiExplain:     $('#btnAiExplain'),
   btnAiMitigate:    $('#btnAiMitigate'),
@@ -127,25 +141,18 @@ const el = {
 
 // ─── 4. API calls ─────────────────────────────────────────────
 
-async function fetchDemo() {
-  const res = await fetch(API.demo);
-  if (!res.ok) throw new Error(`Demo data error: ${res.status}`);
-  return res.json();
-}
-
-async function uploadFile(file) {
-  const form = new FormData();
-  form.append('file', file);
-
-  const isPcap = /\.(pcap|pcapng|cap)$/i.test(file.name);
-  const url    = isPcap ? API.analyzePcap : API.analyzeCsv;
-
-  const res = await fetch(url, { method: 'POST', body: form });
+async function requestAnalysis(endpoint, options) {
+  const query = new URLSearchParams({ model_mode: el.modelMode.value });
+  const res = await fetch(endpoint + '?' + query, options);
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || 'Upload failed');
+    const err = await res.json().catch(() => ({}));
+    throw new Error(typeof err.detail === 'string' ? err.detail : 'Analysis failed (HTTP ' + res.status + ').');
   }
-  return res.json();
+  const result = await res.json();
+  if (typeof result.inconclusive_count !== 'number') {
+    throw new Error('Restart the FedForensic server to use the updated model checks.');
+  }
+  return result;
 }
 
 async function checkHealth() {
@@ -188,7 +195,8 @@ function animateCount(el, target, isFloat = false, prefix = '', suffix = '') {
 
 function renderStats(data) {
   const { threat_level, total_flows, attack_count, stages_detected, avg_confidence } = data;
-  const benign_pct = ((total_flows - attack_count) / total_flows * 100).toFixed(1);
+  const reviewCount = data.inconclusive_count || 0;
+  const benign_pct = ((data.benign_count || 0) / total_flows * 100).toFixed(1);
   const atk_pct    = (attack_count / total_flows * 100).toFixed(1);
 
   // Threat level
@@ -202,7 +210,7 @@ function renderStats(data) {
 
   // Counts with animation
   animateCount(el.statFlows, total_flows);
-  el.statFlowsSub.textContent = `${benign_pct}% benign`;
+  el.statFlowsSub.textContent = reviewCount ? `${reviewCount.toLocaleString()} inconclusive` : `${benign_pct}% benign`;
 
   animateCount(el.statAttacks, attack_count);
   el.statAttacksSub.textContent = `${atk_pct}% of traffic`;
@@ -210,25 +218,37 @@ function renderStats(data) {
   el.statChain.textContent = `${stages_detected} / 6`;
 
   // Confidence
-  animateCount(el.statConf, avg_confidence, true);
+  if (attack_count) animateCount(el.statConf, avg_confidence, true);
+  else el.statConf.textContent = '—';
 }
 
 // ─── 6. Render: source badge ─────────────────────────────────
 
 function renderSourceBadge(data) {
-  const labels = { demo: 'Demo Data', csv: 'Live — CSV', pcap: 'Live — PCAP' };
+  const labels = { csv: 'CSV Upload', pcap: 'PCAP Upload' };
   el.dataSourceLabel.textContent = labels[data.source] || data.source;
-
-  const dot = $('.source-dot', el.dataSourceBadge);
-  if (dot) {
-    dot.style.background = data.source === 'demo' ? '#f59e0b' : '#10b981';
-    dot.style.boxShadow  = `0 0 5px ${dot.style.background}`;
-  }
 
   const ts = new Date(data.analyzed_at);
   el.timestamp.textContent = isNaN(ts)
     ? ''
     : ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  el.analysisModel.hidden = false;
+  const agreement = data.federated_agreement_pct;
+  const appliedModel = MODEL_LABELS[data.model_mode] || '';
+  el.analysisModel.textContent = agreement == null ? appliedModel : appliedModel + ' · ' + agreement + '% agreement';
+
+  const hash = data.evidence_sha256;
+  el.evidenceBadge.hidden = !hash;
+  el.evidenceBadge.textContent = hash ? 'SHA-256 ' + hash.slice(0, 12) + '…' : '';
+  el.evidenceBadge.title = hash ? data.filename + '\nSHA-256 ' + hash : '';
+  el.evidenceBadge.setAttribute('aria-label', el.evidenceBadge.title);
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[char]);
 }
 
 // ─── 7. Render: PCAP info bar ────────────────────────────────
@@ -236,7 +256,6 @@ function renderSourceBadge(data) {
 function renderPcapBar(info) {
   if (!info) {
     el.pcapBar.hidden = true;
-    if (el.dpiPanel) el.dpiPanel.hidden = true;
     return;
   }
 
@@ -251,25 +270,21 @@ function renderPcapBar(info) {
     el.pcapDpi.textContent = `DPI:${info.dpi_verified || 0} | MQTT:${info.mqtt_dpi_verified || 0}/${info.mqtt_flows || 0} | CoAP:${info.coap_dpi_verified || 0}/${info.coap_flows || 0}${extra ? ' | ' + extra : ''}`;
   }
   el.pcapBar.hidden = false;
+}
 
-  const preview = info.dpi_flows_preview || [];
-  if (el.dpiPanel && el.dpiTbody) {
-    if (preview.length) {
-      el.dpiBadge.textContent = `${info.dpi_verified || 0} wire-verified flows`;
-      el.dpiTbody.innerHTML = preview.map(r => `
-        <tr>
-          <td>${r.src || '—'}</td>
-          <td>${r.dst || '—'}</td>
-          <td><span class="threat-badge" style="background:rgba(59,130,246,0.15);color:#60a5fa">${r.protocol || '—'}</span></td>
-          <td>${r.verified ? '✅ DPI' : 'Port'}</td>
-          <td>${r.detail || '—'}</td>
-          <td style="color:${r.alerts ? '#f87171' : '#94a3b8'}">${r.alerts || 'None'}</td>
-        </tr>`).join('');
-      el.dpiPanel.hidden = false;
-    } else {
-      el.dpiPanel.hidden = true;
-    }
-  }
+function renderDpiPanel(info) {
+  const preview = info?.dpi_flows_preview || [];
+  el.dpiBadge.textContent = `${info?.dpi_verified || 0} wire-verified flows`;
+  el.dpiTbody.innerHTML = preview.map(row => `
+    <tr>
+      <td>${escapeHtml(row.src || '—')}</td>
+      <td>${escapeHtml(row.dst || '—')}</td>
+      <td><span class="threat-badge" style="background:rgba(59,130,246,0.15);color:#60a5fa">${escapeHtml(row.protocol || '—')}</span></td>
+      <td>${row.verified ? '✅ DPI' : 'Port'}</td>
+      <td>${escapeHtml(row.detail || '—')}</td>
+      <td style="color:${row.alerts ? '#f87171' : '#94a3b8'}">${escapeHtml(row.alerts || 'None')}</td>
+    </tr>`).join('');
+  el.dpiPanel.hidden = preview.length === 0;
 }
 
 async function loadFederatedSection(preloaded = null) {
@@ -379,42 +394,52 @@ function _formatAiMarkdown(raw) {
 }
 
 async function refreshOllamaStatus() {
-  if (!el.aiStatusPill) return;
+  const previous = el.aiModelSelect.value;
+  el.btnAiStatus.disabled = true;
   try {
     const res = await fetch(API.aiStatus);
+    if (!res.ok) throw new Error('Status check failed');
     const info = await res.json();
-    if (info.online) {
-      el.aiStatusPill.textContent = `● Ollama Online (${info.models.length} models)`;
-      el.aiStatusPill.className = 'ai-status-pill ai-status-pill--online';
-      if (info.models.length && el.aiModelSelect) {
-        el.aiModelSelect.innerHTML = info.models
-          .map(m => `<option value="${m}">${m}</option>`)
-          .join('');
-      }
-    } else {
-      el.aiStatusPill.textContent = '○ Ollama Offline (run: ollama serve)';
+    const models = info.online ? (info.models || []) : [];
+    if (!models.length) {
+      el.aiModelSelect.replaceChildren(new Option('No model available', ''));
+      el.aiStatusPill.textContent = info.online ? 'Ollama online · no models installed' : 'Ollama offline · run ollama serve';
       el.aiStatusPill.className = 'ai-status-pill ai-status-pill--offline';
+      return '';
     }
+    el.aiModelSelect.replaceChildren(...models.map(model => new Option(model, model)));
+    if (models.includes(previous)) el.aiModelSelect.value = previous;
+    el.aiStatusPill.textContent = 'Ollama online';
+    el.aiStatusPill.className = 'ai-status-pill ai-status-pill--online';
+    return el.aiModelSelect.value;
   } catch {
-    el.aiStatusPill.textContent = '○ AI Status Unavailable';
+    el.aiModelSelect.replaceChildren(new Option('No model available', ''));
+    el.aiStatusPill.textContent = 'Ollama status unavailable';
+    el.aiStatusPill.className = 'ai-status-pill ai-status-pill--offline';
+    return '';
+  } finally {
+    el.btnAiStatus.disabled = false;
   }
 }
 
 async function explainWithOllama(question = null) {
   if (!el.aiOutput) return;
   if (!state.data) {
-    el.aiOutput.textContent = '⏳ Telemetry is still loading — please wait a second and try again.';
+    el.aiOutput.textContent = 'Upload evidence before asking Ollama.';
     return;
   }
-  const model = el.aiModelSelect?.value || 'llama3.2';
+  const data = state.data;
   const aiBtns = [el.btnAiExplain, el.btnAiMitigate, el.btnAiDpi, el.btnAiAsk].filter(Boolean);
+  if (aiBtns.some(button => button.disabled)) return;
   aiBtns.forEach(b => { b.disabled = true; });
 
-  const started = performance.now();
-  el.aiOutput.innerHTML = `<span class="ai-meta">🤖 Streaming live from local Ollama (<strong>${model}</strong> · 100% offline)…</span><div id="aiStreamBody"></div>`;
-  const bodyEl = $('#aiStreamBody', el.aiOutput);
-
   try {
+    const model = el.aiModelSelect.value || await refreshOllamaStatus();
+    if (data !== state.data) return;
+    if (!model) throw new Error(el.aiStatusPill.textContent);
+    const started = performance.now();
+    el.aiOutput.innerHTML = `<span class="ai-meta">Ollama is generating with <strong>${escapeHtml(model)}</strong>…</span><div id="aiStreamBody"></div>`;
+    const bodyEl = $('#aiStreamBody', el.aiOutput);
     const res = await fetch(API.aiStream, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -424,9 +449,10 @@ async function explainWithOllama(question = null) {
         threat_level: state.data.threat_level,
         total_flows: state.data.total_flows,
         attack_count: state.data.attack_count,
+        inconclusive_count: state.data.inconclusive_count || 0,
         avg_confidence: state.data.avg_confidence,
         kill_chain: state.data.kill_chain || {},
-        events: (state.data.events || []).slice(0, 6),
+        events: (state.data.events || []).filter(event => event.stage > 0).slice(0, 6),
         pcap_info: state.data.pcap_info || null,
       }),
     });
@@ -434,21 +460,38 @@ async function explainWithOllama(question = null) {
       const errBody = await res.json().catch(() => ({ detail: res.statusText }));
       throw new Error(errBody.detail || res.statusText);
     }
+    if (!res.headers.get('content-type')?.includes('application/x-ndjson')) {
+      throw new Error('Restart the FedForensic server to use the updated Ollama connection.');
+    }
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let fullText = '';
+    let buffer = '';
     while (true) {
       const { value, done } = await reader.read();
+      if (data !== state.data) {
+        await reader.cancel();
+        return;
+      }
       if (done) break;
-      fullText += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line) continue;
+        const event = JSON.parse(line);
+        if (event.error) throw new Error(event.error);
+        fullText += event.text || '';
+      }
       bodyEl.innerHTML = _formatAiMarkdown(fullText);
     }
+    if (!fullText.trim()) throw new Error('Ollama returned an empty response.');
     const elapsed = ((performance.now() - started) / 1000).toFixed(1);
     const meta = $('.ai-meta', el.aiOutput);
-    if (meta) meta.innerHTML = `✅ <strong>Ollama (${model})</strong> · ${elapsed}s · 100% local &amp; privacy-preserving`;
+    if (meta) meta.innerHTML = `✅ <strong>Ollama (${escapeHtml(model)})</strong> · ${elapsed}s · 100% local &amp; privacy-preserving`;
   } catch (err) {
-    el.aiOutput.textContent = `⚠️ ${err.message}`;
+    if (data === state.data) el.aiOutput.textContent = `⚠️ ${err.message}`;
   } finally {
     aiBtns.forEach(b => { b.disabled = false; });
   }
@@ -457,19 +500,13 @@ async function explainWithOllama(question = null) {
 // ─── 8. Render: model health dots ────────────────────────────
 
 function renderModelHealth(health) {
-  const items = $$('.model-item', el.modelList);
-  if (!health) {
-    items.forEach(li => {
-      const dot = $('.model-dot', li);
-      dot.className = 'model-dot model-dot--error';
-    });
-    return;
-  }
-  // First item = master, rest = specialists
-  items.forEach((li, i) => {
-    const dot = $('.model-dot', li);
-    const ok  = i === 0 ? health.master_loaded : (i <= health.specialist_count);
-    dot.className = `model-dot ${ok ? 'model-dot--ok' : 'model-dot--error'}`;
+  $$('.model-item', el.modelList).forEach(item => {
+    const dot = $('.model-dot', item);
+    const loaded = health?.[item.dataset.model + '_loaded'];
+    const status = loaded ? 'Available' : 'Unavailable';
+    dot.className = `model-dot ${loaded ? 'model-dot--ok' : 'model-dot--error'}`;
+    dot.title = status;
+    dot.setAttribute('aria-label', status);
   });
 }
 
@@ -573,12 +610,15 @@ function renderTimelineChart(events) {
   destroyChart('chartTimeline');
 
   // Sample up to 400 events to keep the chart fast
-  const sample  = events.filter(e => e.predicted !== 'Benign').slice(0, 400);
+  const sample  = events.filter(e => e.stage > 0).slice(0, 400);
+  const times = sample.map(ev => Date.parse(ev.timestamp));
+  const useTimestamps = times.length > 0 && times.every(Number.isFinite);
+  const start = useTimestamps ? Math.min(...times) : 0;
   const byType  = {};
   sample.forEach((ev, i) => {
     const t = ev.predicted;
     if (!byType[t]) byType[t] = [];
-    byType[t].push({ x: i, y: ev.severity + (Math.random() - 0.5) * 0.3 });
+    byType[t].push({ x: useTimestamps ? (times[i] - start) / 1000 : i, y: ev.severity });
   });
 
   const datasets = Object.entries(byType).map(([type, pts]) => ({
@@ -601,7 +641,7 @@ function renderTimelineChart(events) {
         x: {
           grid:  { color: 'rgba(0,0,0,0.05)' },
           ticks: { color: '#475569', maxTicksLimit: 6, font: { family: "'JetBrains Mono', monospace", size: 10 } },
-          title: { display: true, text: 'Event index', color: '#475569', font: { size: 10 } },
+          title: { display: true, text: useTimestamps ? 'Seconds since first plotted alert' : 'Event index', color: '#475569', font: { size: 10 } },
         },
         y: {
           grid:  { color: 'rgba(0,0,0,0.05)' },
@@ -772,11 +812,14 @@ function renderAlertTable() {
 
   el.alertTbody.innerHTML = display.map(ev => {
     const ts = ev.timestamp ? ev.timestamp.split('T')[1]?.slice(0, 8) ?? ev.timestamp : '—';
+    const review = REVIEW_LABELS[ev.assessment_reason];
+    const badge = getThreatBadgeHtml(ev.predicted);
+    const finding = review ? badge + ' <span class="stat-sub">' + escapeHtml(review) + '</span>' : badge;
     return `<tr>
       <td style="color:#64748b;">${ts}</td>
-      <td>${getThreatBadgeHtml(ev.predicted)}</td>
-      <td>${getConfBar(ev.confidence ?? 0)}</td>
-      <td>${getSeverityPips(ev.severity ?? 0)}</td>
+      <td>${finding}</td>
+      <td>${review ? '—' : getConfBar(ev.confidence ?? 0)}</td>
+      <td>${review ? '—' : getSeverityPips(ev.severity ?? 0)}</td>
     </tr>`;
   }).join('');
 
@@ -807,10 +850,12 @@ function renderAll(data) {
   renderSourceBadge(data);
   renderStats(data);
   renderPcapBar(data.pcap_info);
+  renderDpiPanel(data.pcap_info);
   renderKillChain(data.kill_chain || {});
   renderAllCharts(data);
   renderAlertTable();
   renderNarrative(data.narrative);
+  if (el.aiOutput) el.aiOutput.textContent = 'Click Explain Attack to analyze the current evidence with local Ollama.';
 }
 
 // ─── 14. Upload flow ─────────────────────────────────────────
@@ -835,11 +880,27 @@ function showProgress(label, pct) {
   el.progressBar.style.width   = `${pct}%`;
 }
 
+function setAnalysisBusy(busy) {
+  state.analysisBusy = busy;
+  [el.btnUpload, el.modelMode].forEach(control => {
+    control.disabled = busy;
+  });
+}
+
+function showAnalysisError(message = '') {
+  el.analysisError.textContent = message;
+  el.analysisError.hidden = !message;
+}
+
 async function handleFileUpload(file) {
-  if (!file) return;
+  if (!file || state.analysisBusy) return;
 
   const isPcap  = /\.(pcap|pcapng|cap)$/i.test(file.name);
   const sizeMB  = (file.size / 1024 / 1024).toFixed(1);
+  const form = new FormData();
+  form.append('file', file);
+  setAnalysisBusy(true);
+  showAnalysisError();
 
   showProgress(`Reading ${file.name} (${sizeMB} MB)…`, 15);
 
@@ -847,8 +908,8 @@ async function handleFileUpload(file) {
     showProgress(isPcap ? 'Reconstructing network flows…' : 'Parsing CSV…', 35);
     await new Promise(r => setTimeout(r, 200));
 
-    showProgress('Running 8 ML models…', 65);
-    const data = await uploadFile(file);
+    showProgress('Running ' + MODEL_LABELS[el.modelMode.value] + '…', 65);
+    const data = await requestAnalysis(isPcap ? API.analyzePcap : API.analyzeCsv, { method: 'POST', body: form });
 
     showProgress('Building kill chain…', 90);
     await new Promise(r => setTimeout(r, 150));
@@ -856,9 +917,11 @@ async function handleFileUpload(file) {
     closeUpload();
     renderAll(data);
   } catch (err) {
-    el.progressLabel.textContent = `Error: ${err.message}`;
-    el.progressBar.style.background = '#ef4444';
-    setTimeout(closeUpload, 3000);
+    closeUpload();
+    showAnalysisError(err.message);
+  } finally {
+    el.fileInput.value = '';
+    setAnalysisBusy(false);
   }
 }
 
@@ -867,7 +930,7 @@ async function handleFileUpload(file) {
 function exportCSV() {
   if (!state.filtered.length) return;
 
-  const cols = ['timestamp', 'predicted', 'confidence', 'severity'];
+  const cols = ['timestamp', 'predicted', 'confidence', 'severity', 'candidate', 'model_score', 'assessment_reason'];
   const rows = [cols.join(',')];
   state.filtered.forEach(ev => {
     rows.push(cols.map(c => JSON.stringify(ev[c] ?? '')).join(','));
@@ -886,6 +949,8 @@ function exportPDF() {
   if (!state.data) return;
 
   const { threat_level, total_flows, attack_count, stages_detected, avg_confidence, kill_chain } = state.data;
+  const { evidence_sha256, filename, model_mode } = state.data;
+  const modelLabel = MODEL_LABELS[model_mode] || 'Unavailable';
   const ts = new Date().toLocaleString();
 
   const content = `
@@ -917,14 +982,18 @@ function exportPDF() {
     <body>
       <h1>🛡 FedForensic — Incident Report</h1>
       <p class="meta">Generated: ${ts}</p>
+      <p>Model Mode: ${escapeHtml(modelLabel)}<br/>
+        Evidence File: ${escapeHtml(filename || 'Unavailable')}<br/>
+        Evidence SHA-256: <code>${escapeHtml(evidence_sha256 || 'Unavailable')}</code></p>
 
       <p>Threat Level: <span class="badge ${threat_level}">${threat_level}</span></p>
 
       <div class="stats">
         <div class="stat"><div class="stat-l">Total Flows</div><div class="stat-n">${total_flows.toLocaleString()}</div></div>
-        <div class="stat"><div class="stat-l">Attack Events</div><div class="stat-n">${attack_count.toLocaleString()}</div></div>
+        <div class="stat"><div class="stat-l">Model Alerts</div><div class="stat-n">${attack_count.toLocaleString()}</div></div>
+        <div class="stat"><div class="stat-l">Inconclusive</div><div class="stat-n">${(state.data.inconclusive_count || 0).toLocaleString()}</div></div>
         <div class="stat"><div class="stat-l">Chain Stages</div><div class="stat-n">${stages_detected} / 6</div></div>
-        <div class="stat"><div class="stat-l">Avg Confidence</div><div class="stat-n">${(avg_confidence*100).toFixed(1)}%</div></div>
+        <div class="stat"><div class="stat-l">Avg Confidence</div><div class="stat-n">${attack_count ? (avg_confidence * 100).toFixed(1) + '%' : '—'}</div></div>
       </div>
 
       <h2>Kill Chain Breakdown</h2>
@@ -946,7 +1015,7 @@ function exportPDF() {
       <h2>Incident Narrative</h2>
       <pre>${state.data.narrative || '—'}</pre>
 
-      <footer>FedForensic · CIC-IoT 2023 · 7 ML Models · Lockheed Martin Kill Chain</footer>
+      <footer>FedForensic · CIC-IoT 2023 · Lockheed Martin Kill Chain</footer>
     </body>
     </html>
   `;
@@ -1018,6 +1087,7 @@ function wireEvents() {
   el.btnExportPDF.addEventListener('click', exportPDF);
 
   // Ollama AI explainer buttons
+  el.btnAiStatus.addEventListener('click', refreshOllamaStatus);
   if (el.btnAiExplain) {
     el.btnAiExplain.addEventListener('click', () => explainWithOllama(null));
   }
@@ -1058,25 +1128,19 @@ function wireEvents() {
 
 // ─── 17. Init ────────────────────────────────────────────────
 
-async function init() {
+function init() {
   wireEvents();
 
   // Check model health, Ollama status & Federated metrics in background
   checkHealth().then(health => {
     renderModelHealth(health);
+    if (!health) showAnalysisError('FedForensic API unavailable. Start the server and refresh.');
+    else if (!Array.isArray(health.calibrated_models)) {
+      showAnalysisError('An older FedForensic server is running. Stop it and restart the dashboard server.');
+    }
   });
   refreshOllamaStatus();
   loadFederatedSection();
-
-  // Load demo data
-  try {
-    const data = await fetchDemo();
-    renderAll(data);
-  } catch (err) {
-    el.narrativeText.textContent = `Failed to load demo data:\n${err.message}\n\nMake sure the FedForensic API server is running.`;
-    el.threatLabel.textContent   = 'API Offline';
-    el.threatBadge.setAttribute('data-level', 'LOW');
-  }
 }
 
 document.addEventListener('DOMContentLoaded', init);

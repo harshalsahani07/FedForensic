@@ -566,7 +566,7 @@ lines.append("| Phase 2 | Feature engineering, balancing, train/test split| DONE
 lines.append("| Phase 3 | 7 ML models + master - trained, saved, evaluated| DONE     |")
 lines.append("| Phase 4 | Timeline engine, kill chain, narrative generator| DONE     |")
 lines.append("| Phase 5 | Streamlit dashboard, 4 charts, PDF export       | DONE     |")
-lines.append("| Phase 6 | MQTT/CoAP, live capture, Docker, README, demo   | PLANNED  |")
+lines.append("| Phase 6 | MQTT/CoAP, offline PCAP, Docker, README, demo  | PLANNED  |")
 lines.append("")
 lines.append("---")
 lines.append("")

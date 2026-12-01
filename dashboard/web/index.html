@@ -14,7 +14,7 @@
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=9" />
 </head>
 <body>
 
@@ -51,7 +51,7 @@
       <!-- Threat level badge (updates dynamically) -->
       <div class="sidebar__threat-badge" id="threatBadge" data-level="loading">
         <span class="threat-pulse" aria-hidden="true"></span>
-        <span class="threat-label" id="threatLabel">Loading…</span>
+        <span class="threat-label" id="threatLabel">Awaiting analysis</span>
       </div>
 
       <nav class="sidebar__nav" aria-label="Main navigation">
@@ -83,20 +83,15 @@
 
       <!-- Model status panel -->
       <div class="sidebar__models">
-        <p class="sidebar-section-label">Detection Models</p>
+        <p class="sidebar-section-label">Classifier Status</p>
         <ul class="model-list" id="modelList">
-          <li class="model-item"><span class="model-dot model-dot--loading"></span><span class="model-name">Master (RF)</span></li>
-          <li class="model-item"><span class="model-dot model-dot--loading"></span><span class="model-name">DDoS</span></li>
-          <li class="model-item"><span class="model-dot model-dot--loading"></span><span class="model-name">Recon</span></li>
-          <li class="model-item"><span class="model-dot model-dot--loading"></span><span class="model-name">C2 / Botnet</span></li>
-          <li class="model-item"><span class="model-dot model-dot--loading"></span><span class="model-name">Lateral Move</span></li>
-          <li class="model-item"><span class="model-dot model-dot--loading"></span><span class="model-name">Exfiltration</span></li>
-          <li class="model-item"><span class="model-dot model-dot--loading"></span><span class="model-name">Web Attack</span></li>
+          <li class="model-item" data-model="master"><span class="model-dot model-dot--loading" role="img" aria-label="Checking status"></span><span class="model-name">Centralized RF</span></li>
+          <li class="model-item" data-model="federated"><span class="model-dot model-dot--loading" role="img" aria-label="Checking status"></span><span class="model-name">Federated + DP</span></li>
         </ul>
       </div>
 
       <div class="sidebar__footer">
-        <span>CIC-IoT 2023 · 91.4% acc.</span>
+        <span>CIC-IoT 2023</span>
       </div>
 
     </aside>
@@ -109,12 +104,21 @@
         <div class="topbar__left">
           <div class="data-source-badge" id="dataSourceBadge">
             <span class="source-dot"></span>
-            <span id="dataSourceLabel">Demo Data</span>
+            <span id="dataSourceLabel">No file loaded</span>
           </div>
           <span class="topbar-timestamp" id="analysisTimestamp"></span>
+          <span class="topbar-timestamp" id="analysisModel" hidden></span>
+          <span class="evidence-badge" id="evidenceBadge" tabindex="0" hidden></span>
         </div>
         <div class="topbar__right">
-          <button class="btn btn--ghost" id="btnUpload" aria-label="Upload traffic file">
+          <label class="model-picker">
+            Model
+            <select id="modelMode" class="btn btn--ghost">
+              <option value="master">Centralized RF</option>
+              <option value="federated">Federated + DP</option>
+            </select>
+          </label>
+          <button class="btn btn--primary" id="btnUpload" aria-label="Upload traffic file">
             <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3v10M6 7l4-4 4 4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 15h14" stroke-width="1.5" stroke-linecap="round"/></svg>
             Upload File
           </button>
@@ -122,11 +126,12 @@
             <svg viewBox="0 0 20 20" width="15" height="15"><path d="M4 16h12M10 3v10M6 13l4 4 4-4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
             CSV
           </button>
-          <button class="btn btn--primary" id="btnExportPDF" aria-label="Export PDF report">
+          <button class="btn btn--ghost" id="btnExportPDF" aria-label="Export PDF report">
             <svg viewBox="0 0 20 20" width="15" height="15"><rect x="4" y="2" width="12" height="16" rx="2" stroke-width="1.5"/><path d="M7 7h6M7 10h6M7 13h4" stroke-width="1.5" stroke-linecap="round"/></svg>
             Export Report
           </button>
         </div>
+        <div class="analysis-error" id="analysisError" role="alert" hidden></div>
       </header>
 
       <!-- Scrollable content pane -->
@@ -201,7 +206,7 @@
             <p class="stat-sub" id="statFlowsSub"></p>
           </article>
           <article class="stat-card" id="cardAttacks">
-            <p class="stat-label">Attack Events</p>
+            <p class="stat-label">Model Alerts</p>
             <p class="stat-value stat-value--mono stat-value--red" id="statAttacks">—</p>
             <p class="stat-sub" id="statAttacksSub"></p>
           </article>
@@ -266,7 +271,8 @@
               <h3 class="panel-title">Top Alerts</h3>
               <div class="table-controls">
                 <select class="table-filter" id="alertFilter" aria-label="Filter by threat type">
-                  <option value="all">All threats</option>
+                  <option value="all">All findings</option>
+                  <option value="Inconclusive">Inconclusive</option>
                   <option value="DDoS">DDoS</option>
                   <option value="C2_Botnet">C2 / Botnet</option>
                   <option value="Reconnaissance">Reconnaissance</option>
@@ -298,7 +304,7 @@
               <span class="terminal-badge">● LIVE</span>
             </div>
             <div class="terminal-body">
-              <pre class="terminal-text" id="narrativeText">Loading analysis…</pre>
+              <pre class="terminal-text" id="narrativeText">Upload evidence to begin.</pre>
               <span class="cursor-blink" aria-hidden="true">█</span>
             </div>
           </section>
@@ -314,8 +320,9 @@
             </div>
             <div class="ai-controls">
               <select class="table-filter" id="aiModelSelect" aria-label="Ollama model">
-                <option value="llama3.2">llama3.2</option>
+                <option value="">Checking models…</option>
               </select>
+              <button class="btn btn--ghost" id="btnAiStatus" type="button">Check Connection</button>
               <button class="btn btn--primary" id="btnAiExplain" type="button">Explain Attack</button>
             </div>
           </div>
@@ -403,6 +410,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

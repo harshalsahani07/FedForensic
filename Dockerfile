@@ -8,11 +8,9 @@
 # ── Stage 1: builder — installs all Python deps ────────────────────────────
 FROM python:3.11-slim AS builder
 
-# libpcap-dev  → scapy PCAP capture
-# gcc          → native extensions (XGBoost, numpy)
-# libgomp1     → OpenMP for scikit-learn Random Forest parallelism
+# gcc      → native extensions (XGBoost, numpy)
+# libgomp1 → OpenMP for scikit-learn Random Forest parallelism
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpcap-dev \
         gcc \
         libgomp1 \
     && rm -rf /var/lib/apt/lists/*
@@ -27,7 +25,6 @@ FROM python:3.11-slim AS runtime
 
 # Runtime-only system libraries (no gcc/dev headers)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpcap0.8 \
         libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 

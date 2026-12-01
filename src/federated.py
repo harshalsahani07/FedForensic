@@ -180,6 +180,19 @@ class FederatedForestClassifier:
         return self.classes_[self.predict_proba(X).argmax(axis=1)]
 
 
+def load_federated_model(path) -> FederatedForestClassifier:
+    """Load an ensemble, including artifacts saved by the original standalone CLI."""
+    main_module = sys.modules["__main__"]
+    name = FederatedForestClassifier.__name__
+    if hasattr(main_module, name):
+        return joblib.load(path)
+    setattr(main_module, name, FederatedForestClassifier)
+    try:
+        return joblib.load(path)
+    finally:
+        delattr(main_module, name)
+
+
 # ── Core Federated Learning Functions (importable by server, client, tests) ───
 
 def split_into_clients(X: pd.DataFrame, y: pd.Series, n_clients: int = N_CLIENTS,
@@ -608,4 +621,7 @@ def run_federated_simulation():
 
 
 if __name__ == '__main__':
-    run_federated_simulation()
+    sys.path.insert(0, _BASE)
+    from src.federated import run_federated_simulation as run_simulation
+
+    run_simulation()

@@ -555,7 +555,7 @@ if sys.stdout.encoding != 'utf-8':
 
 ---
 
-## 13. Phase 6 & 7: Federated Learning, Differential Privacy, Live Capture & Related Work
+## 13. Phase 6 & 7: Federated Learning, Differential Privacy, PCAP Analysis & Related Work
 
 ### Federated Learning & Differential Privacy (Phase 7)
 
@@ -580,10 +580,10 @@ To implement genuine distributed, privacy-preserving IoT forensics where raw pac
 
 Round convergence: Round 1 (75 trees): **82.81%** -> Round 2 (150 trees): **84.44%** -> Round 3 (200 trees): **84.98%**.
 
-### Live Capture & IoT Protocol Support
+### Offline PCAP & IoT Protocol Support
 
 - **MQTT (1883/8883) & CoAP (5683/5684) detection** in `src/parser.py` (`_is_mqtt`, `_is_coap`, keep-alive IAT regularity and small UDP datagram heuristics).
-- **Live packet sniffer** in `src/sniffer.py` capturing live traffic with Scapy and feeding extracted flows into the Master RF classifier.
+- **PCAP analysis** reads saved packet captures with Scapy for flow reconstruction and wire-level DPI.
 - **Dual dashboards**: Streamlit (`dashboard/app.py`, port 8501) + FastAPI SOC dashboard (`dashboard/server.py`, port 8000), containerized with `Dockerfile` and `docker-compose.yml`.
 
 ### Related Work Comparison
@@ -606,7 +606,7 @@ Round convergence: Round 1 (75 trees): **82.81%** -> Round 2 (150 trees): **84.4
 | Phase 4 | Timeline engine, kill chain, narrative generator| DONE     |
 | Phase 5 | Streamlit dashboard, 4 charts, PDF export       | DONE     |
 | Phase 6 | MQTT/CoAP, FastAPI SOC, Docker, pytest suite    | DONE     |
-| Phase 7 | Federated Learning (FedAvg + DP), Live Sniffer  | DONE     |
+| Phase 7 | Federated Learning (FedAvg + DP), offline DPI  | DONE     |
 
 ---
 

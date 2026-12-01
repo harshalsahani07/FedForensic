@@ -1,5 +1,5 @@
 # 🧠 PROJECT BRAIN — FedForensic
-> **Last Updated:** Phase 7 — ALL COMPLETE ✅ (2026-11-30) — Federated Learning (FedAvg + DP) & Live Sniffer added
+> **Last Updated:** (2026-12-01) — Offline PCAP and CSV analysis, federated inference, evidence hashes, and local Ollama streaming
 > **For AI Assistants:** Read this entire file before helping. It contains full context about the project, current status, decisions made, and what to do next.
 
 ---
@@ -9,7 +9,7 @@
 **Project Name:** FedForensic
 
 **One-line description:**
-A tool that ingests network traffic (PCAP files or CSV flow data), runs 7 ML models to detect different attack types, reconstructs the full attack timeline using a kill chain model, and presents everything in an interactive dashboard.
+A tool that ingests PCAP or CSV evidence, analyzes flows with Centralized RF or Federated + DP, and maps accepted model alerts onto an interactive Kill Chain timeline.
 
 **SDG Tags:** SDG 9 (Industry & Innovation), SDG 16 (Peace & Security)
 
@@ -224,7 +224,7 @@ The timeline engine will map detected events to these stages and reconstruct the
 
 ### Phase 5 — Dashboard ✅ COMPLETE + VALIDATED (2026-09-02)
 - [x] Streamlit UI — upload CSV (dashboard/app.py — 786 lines)
-- [x] Run all 8 models on upload (master + 6 specialist)
+- [x] Evaluate the master and specialist models in the original dashboard prototype
 - [x] Show kill chain progress boxes (S1–S6)
 - [x] Show attack timeline scatter (plotly)
 - [x] Show traffic distribution donut chart
@@ -286,14 +286,15 @@ The timeline engine will map detected events to these stages and reconstruct the
 | `src/timeline.py` | Kill chain + timeline reconstruction (556 lines) | ✅ Complete |
 | `src/federated.py` | Non-IID Class-Aware FedAvg Forest Fusion + Laplace DP (ε=2.0) | ✅ Complete (Phase 7) |
 | `src/fl_server.py` | FastAPI FL aggregation server (port 8001, HTTP weights-only) | ✅ Complete (Phase 7) |
-| `src/fl_client.py` | Independent edge client OS process (isolated CSV or live PCAP) | ✅ Complete (Phase 7) |
+| `src/fl_client.py` | Independent edge client OS process (isolated CSV or PCAP file) | ✅ Complete (Phase 7) |
 | `src/run_federated_demo.py` | Launches 1 FL server + 5 isolated HTTP client processes | ✅ Complete (Phase 7) |
-| `src/sniffer.py` | Live Scapy packet sniffer → 35 features → threat alerts | ✅ Complete (Phase 7) |
 | `dashboard/server.py` | Unified FastAPI REST API + SOC backend (port 8000) | ✅ Complete (Phase 7) |
 | `dashboard/web/` | Integrated HTML/CSS/JS SOC UI (Kill Chain, DPI, Ollama, Federated) | ✅ Complete (Phase 7) |
+| `generate_demo_pcap.py` | Deterministic IoT demo capture with inert scenario payloads | ✅ Complete |
+| `PRESENTATION_GUIDE.md` | Five-minute viva with the dashboard click sequence and benchmark results | ✅ Complete |
 | `tests/test_pipeline.py` | 43 ML pipeline unit tests | ✅ Complete (Phase 6) |
 | `tests/test_api.py` | FastAPI integration tests (mock models) | ✅ Complete (Phase 6) |
-| `tests/test_federated.py` | Non-IID FL, DP, HTTP FL server, Sniffer & MQTT/CoAP tests | ✅ Complete (Phase 7) |
+| `tests/test_federated.py` | Non-IID FL, DP, HTTP FL server, MQTT/CoAP, and Ollama tests | ✅ Complete (Phase 7) |
 | `pytest.ini` | Pytest configuration + markers | ✅ Complete (Phase 6) |
 | `Dockerfile` | Multi-stage container build (non-root, healthcheck) | ✅ Complete (Phase 6) |
 | `docker-compose.yml` | Runs both dashboards side-by-side | ✅ Complete (Phase 6) |
@@ -332,12 +333,13 @@ After completing each task, update:
 ## 🚀 Current Status & Next Action
 
 **Current Phase:** Phase 7 — ✅ COMPLETE (2026-11-30)
-**All phases done.** FedForensic now implements privacy-preserving Federated Learning (FedAvg + Laplace DP), live sniffing, Kill Chain reconstruction, IoT protocol support, dual dashboards, Docker, and automated tests.
+**All phases done.** FedForensic implements privacy-preserving Federated Learning (FedAvg + Laplace DP), offline evidence analysis, Kill Chain reconstruction, IoT protocol support, local Ollama, Docker, and automated tests.
 
 **What was completed in Phase 7:**
 - ✅ `src/federated.py` — Non-IID domain-skewed partitioning across 5 edge profiles (`data/clients/node_*.csv`), proving solo nodes average **44.58%** accuracy while 3-round Class-Aware FedAvg + Laplace DP (ε=2.0) achieves **84.98%** (**+40.40%** gain vs solo nodes, 3.22% privacy cost vs 88.20% centralized)
 - ✅ `src/fl_server.py` + `src/fl_client.py` + `src/run_federated_demo.py` — Real 6-process HTTP Federated Learning over FastAPI (`127.0.0.1:8001`), transmitting **0 raw rows** (`183.93 MB` raw kept private on edges, `35.58 MB` DP-noised weights uploaded); supports `--pcap` for independent local PCAP captures
 - ✅ Unified single dashboard on port `8000` (`dashboard/server.py` + `dashboard/web/`) — integrated Kill Chain, DPI decoded payload table, Ollama AI explainer, and Non-IID Federated Learning panel (removed redundant Streamlit UI)
+- ✅ Dashboard analyzes uploaded PCAP and CSV files with either classifier. Analyses include SHA-256 and filename in the dashboard and report.
 
 **Next / only remaining item:** Push to GitHub and record the demo video (manual steps).
 

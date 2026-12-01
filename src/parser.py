@@ -410,7 +410,7 @@ def _inspect_coap_payload(payload: bytes, port_hint: bool = False):
     if not port_hint and not uri_segments and not app_body and len(payload) > 4 + tkl:
         return None
 
-    uri_path = '/' + '/'.join(uri_segments) if uri_segments else '/'
+    uri_path = '/' + '/'.join(uri_segments) if 0 < code < 32 else ''
     preview = f"{type_str} {code_str} {uri_path}".strip()
     if app_body:
         preview += f" | {app_body.decode('utf-8', errors='replace')[:50]}"
@@ -488,7 +488,7 @@ def inspect_flow_dpi(proto: int, src_port: int, dst_port: int, pkts: list) -> di
                 for a in mqtt_res['alerts']:
                     if a not in alerts:
                         alerts.append(a)
-                if mqtt_res['preview'] and len(samples) < 2:
+                if mqtt_res['preview'] and len(samples) < 3:
                     samples.append(mqtt_res['preview'])
                 continue
 
@@ -509,7 +509,7 @@ def inspect_flow_dpi(proto: int, src_port: int, dst_port: int, pkts: list) -> di
                 entry = f"{coap_res['method']} {coap_res['uri_path']}".strip()
                 if entry not in coap_entries:
                     coap_entries.append(entry)
-                if coap_res['uri_path'] not in coap_uris:
+                if coap_res['uri_path'] and coap_res['uri_path'] not in coap_uris:
                     coap_uris.append(coap_res['uri_path'])
                 if coap_res['preview'] and len(samples) < 2:
                     samples.append(coap_res['preview'])
@@ -591,7 +591,7 @@ def compute_flow_features(flow_key: tuple, packets: list) -> dict:
     # -- Timing ---------------------------------------------------------------
     t_start       = times[0]
     t_end         = times[-1]
-    flow_duration = max(t_end - t_start, 1e-6)
+    flow_duration = t_end - t_start
 
     iats     = [times[i+1] - times[i] for i in range(n - 1)]
     iat_mean = float(np.mean(iats)) if iats else 0.0
@@ -607,7 +607,7 @@ def compute_flow_features(flow_key: tuple, packets: list) -> dict:
     # -- CICFlowMeter-style derived features ----------------------------------
     magnitue = math.sqrt(pkt_avg ** 2 + pkt_std ** 2)
     radius   = math.sqrt(2.0 * variance)
-    weight   = (n * pkt_avg) / flow_duration
+    weight   = tot_sum / flow_duration if flow_duration else 0.0
 
     if n > 1:
         indices    = np.arange(n, dtype=float)
@@ -619,9 +619,9 @@ def compute_flow_features(flow_key: tuple, packets: list) -> dict:
     tot_size      = tot_sum
 
     # -- Rates ----------------------------------------------------------------
-    rate  = n              / flow_duration
-    srate = len(fwd_pkts)  / flow_duration
-    drate = len(bwd_pkts)  / flow_duration
+    rate  = n / flow_duration if flow_duration else 0.0
+    srate = len(fwd_pkts) / flow_duration if flow_duration else 0.0
+    drate = len(bwd_pkts) / flow_duration if flow_duration else 0.0
 
     # -- TCP flags ------------------------------------------------------------
     syn_count = _flag_count(pkts, FLAG_SYN)
@@ -699,6 +699,7 @@ def compute_flow_features(flow_key: tuple, packets: list) -> dict:
         '_src_port':        src_port,
         '_dst_port':        dst_port,
         '_pkt_count':       n,
+        '_flow_start_epoch': t_start,
         '_flow_start':      datetime.fromtimestamp(t_start).strftime('%H:%M:%S.%f')[:12],
         **dpi_meta,
     }
@@ -833,6 +834,6 @@ if __name__ == '__main__':
     print(df[ML_FEATURES].head(3).to_string(index=False))
 
     out = 'data/processed/pcap_features.csv'
-    df[ML_FEATURES].to_csv(out, index=False)
+    df[[*ML_FEATURES, '_flow_start_epoch']].to_csv(out, index=False)
     print(f'\nSaved ML features to: {out}')
     print('=' * 55)

@@ -6,13 +6,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 import joblib
 import numpy as np
@@ -30,7 +32,9 @@ WEB_DIR       = Path(__file__).resolve().parent / "web"
 
 sys.path.insert(0, str(ROOT))
 from src.parser import pcap_to_ml_features, get_pcap_summary, ML_FEATURES  # noqa: E402
+from src.model_assessment import INCONCLUSIVE, assess_predictions, load_detection_profiles  # noqa: E402
 from src.llm_analyst import (  # noqa: E402
+    OllamaStreamError,
     get_ollama_status,
     build_forensic_context,
     explain_attack_with_ollama,
@@ -38,8 +42,10 @@ from src.llm_analyst import (  # noqa: E402
 )
 from src.federated import (  # noqa: E402
     EDGE_NODE_PROFILES,
+    FederatedForestClassifier,
     add_dp_noise_to_forest,
     fedavg_random_forest,
+    load_federated_model,
     train_local_model,
 )
 from sklearn.metrics import accuracy_score, f1_score, classification_report  # noqa: E402
@@ -79,6 +85,7 @@ async def _no_cache_frontend(request, call_next):
 # Model cache — loaded once on startup, shared for all requests
 # ─────────────────────────────────────────────────────────────────────────────
 _models: dict = {}
+ModelMode = Literal["master", "federated"]
 
 
 def _load_models() -> dict:
@@ -86,22 +93,22 @@ def _load_models() -> dict:
     if _models:
         return _models
     try:
-        _models = {
+        models = {
             "master":  joblib.load(MODELS_DIR / "model_master.joblib"),
             "scaler":  joblib.load(MODELS_DIR / "scaler.joblib"),
             "encoder": joblib.load(MODELS_DIR / "label_encoder.joblib"),
         }
-        specialist_names = ["ddos", "recon", "c2", "lateral", "exfil", "web", "malware"]
-        loaded_specialists = []
-        for name in specialist_names:
-            p = MODELS_DIR / f"model_{name}.joblib"
-            if p.exists():
-                try:
-                    _models[name] = joblib.load(p)
-                    loaded_specialists.append(name)
-                except Exception as spec_err:
-                    print(f"[FedForensic] Warning: Specialist '{name}' could not be loaded ({spec_err}). Continuing without it.")
-        print(f"[FedForensic] Models ready — master + {len(loaded_specialists)} specialists")
+        federated_path = MODELS_DIR / "model_federated.joblib"
+        if federated_path.exists():
+            try:
+                models["federated"] = load_federated_model(federated_path)
+            except Exception as exc:
+                print(f"[FedForensic] Warning: Federated model could not be loaded ({exc}).")
+
+        modes = [mode for mode in ("master", "federated") if mode in models]
+        models["detection_profiles"] = load_detection_profiles(PROCESSED_DIR, MODELS_DIR, modes)
+        print("[FedForensic] Classifiers ready:", ", ".join(modes))
+        _models = models
         return _models
     except Exception as exc:
         raise RuntimeError(f"Model load failed: {exc}") from exc
@@ -122,8 +129,12 @@ def _get_feature_list() -> list[str]:
     return ML_FEATURES
 
 
-def _infer(df: pd.DataFrame, models: dict) -> pd.DataFrame:
-    feature_list = _get_feature_list()
+def _infer(df: pd.DataFrame, models: dict, model_mode: ModelMode = "master") -> pd.DataFrame:
+    if model_mode not in ("master", "federated") or model_mode not in models:
+        raise ValueError(f"Classifier mode '{model_mode}' is unavailable.")
+
+    scaler = models["scaler"]
+    feature_list = list(scaler.feature_names_in_) if hasattr(scaler, "feature_names_in_") else _get_feature_list()
     available = [c for c in feature_list if c in df.columns]
     if len(available) < 5:
         raise ValueError(f"Only {len(available)} recognized feature columns found (need ≥5). "
@@ -134,32 +145,56 @@ def _infer(df: pd.DataFrame, models: dict) -> pd.DataFrame:
     X.fillna(0, inplace=True)
 
     # Keep as DataFrame so sklearn receives named features → no UserWarning
-    X_sc       = pd.DataFrame(models["scaler"].transform(X), columns=available)
-    y_pred     = models["master"].predict(X_sc)
-    y_proba    = models["master"].predict_proba(X_sc)
-    confidence = y_proba.max(axis=1)
-    categories = [CLASS_NAMES[p] for p in y_pred]
+    X_sc       = pd.DataFrame(scaler.transform(X), columns=available)
+    classifier = models[model_mode]
+    y_proba    = classifier.predict_proba(X_sc)
+    y_pred     = (classifier.classes_[y_proba.argmax(axis=1)]
+                  if isinstance(classifier, FederatedForestClassifier) else classifier.predict(X_sc))
+    model_scores = y_proba.max(axis=1)
+    candidates = [CLASS_NAMES[p] for p in y_pred]
+    confidence = model_scores
+    reasons = np.full(len(df), "", dtype=object)
+    if "detection_profiles" in models:
+        input_kind = "capture" if "_flow_start_epoch" in df.columns else "csv"
+        confidence, reasons = assess_predictions(
+            X_sc, model_scores, models["detection_profiles"].get(model_mode), input_kind=input_kind
+        )
+    categories = [INCONCLUSIVE if reason else candidate for reason, candidate in zip(reasons, candidates)]
 
-    base_time  = datetime.now().replace(microsecond=0)
-    timestamps = [
-        (base_time + timedelta(seconds=i * 0.5)).isoformat()
-        for i in range(len(df))
-    ]
+    if "_flow_start_epoch" in df.columns:
+        timestamps = [
+            datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(timespec="milliseconds")
+            for epoch in df["_flow_start_epoch"]
+        ]
+    else:
+        base_time = datetime.now().replace(microsecond=0)
+        timestamps = [(base_time + timedelta(seconds=i * 0.5)).isoformat() for i in range(len(df))]
 
-    return pd.DataFrame({
+    events = pd.DataFrame({
         "timestamp":  timestamps,
         "predicted":  categories,
-        "confidence": confidence.round(4).tolist(),
+        "confidence": np.where(reasons == "", confidence, 0.0).round(4).tolist(),
         "severity":   [KILL_CHAIN_META.get(c, {}).get("severity", 0) for c in categories],
         "stage":      [KILL_CHAIN_META.get(c, {}).get("stage", 0) for c in categories],
         "color":      [KILL_CHAIN_META.get(c, {}).get("color", "#888") for c in categories],
         "icon":       [KILL_CHAIN_META.get(c, {}).get("icon", "?") for c in categories],
     })
+    if "detection_profiles" in models:
+        events["candidate"] = candidates
+        events["model_score"] = model_scores.round(4)
+        events["assessment_reason"] = reasons
+    events.attrs["model_mode"] = model_mode
+    other_mode = "federated" if model_mode == "master" else "master"
+    if other_mode in models:
+        other_predictions = models[other_mode].predict(X_sc)
+        events.attrs["federated_agreement_pct"] = round(float(np.mean(y_pred == other_predictions)) * 100, 2)
+    return events
 
 
-def _generate_narrative(kc: dict, total: int, attacks: int, threat_level: str) -> str:
+def _generate_narrative(kc: dict, total: int, attacks: int, threat_level: str,
+                        inconclusive: int = 0) -> str:
     """Build a plain-text narrative for the analysis — used when no saved file exists."""
-    ts   = datetime.now().strftime("%Y-%m-%d %H:%M:%S UTC")
+    ts   = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     pct  = round(attacks / total * 100, 1) if total else 0
     lines = [
         f"FedForensic — Incident Analysis Report",
@@ -167,13 +202,16 @@ def _generate_narrative(kc: dict, total: int, attacks: int, threat_level: str) -
         f"",
         f"THREAT LEVEL   : {threat_level}",
         f"Flows analyzed : {total:,}",
-        f"Attack events  : {attacks:,} ({pct}%)",
+        f"Model alerts   : {attacks:,} ({pct}% of flows)",
+        f"Inconclusive   : {inconclusive:,}",
         f"Kill chain     : {len(kc)} of 6 stages detected",
         "",
         "─" * 44,
         "  STAGE-BY-STAGE BREAKDOWN",
         "─" * 44,
     ]
+    if inconclusive:
+        lines.extend(["", "Review inconclusive flows against packet evidence and the host's normal traffic."])
     for cat, info in sorted(kc.items(), key=lambda x: x[1]["stage"]):
         lines += [
             "",
@@ -204,8 +242,10 @@ def _generate_narrative(kc: dict, total: int, attacks: int, threat_level: str) -
 
 
 def _build_response(events: pd.DataFrame, source: str, pcap_info=None,
-                    narrative: str | None = None) -> dict:
-    attack = events[events["predicted"] != "Benign"]
+                    *, evidence_sha256: str | None = None,
+                    filename: str | None = None) -> dict:
+    attack = events[events["predicted"].isin(CLASS_NAMES[1:])]
+    inconclusive = events[events["predicted"] == INCONCLUSIVE]
 
     # Build kill chain summary from events
     kc_out: dict = {}
@@ -231,6 +271,7 @@ def _build_response(events: pd.DataFrame, source: str, pcap_info=None,
         "CRITICAL" if max_sev >= 8 else
         "HIGH"     if max_sev >= 6 else
         "MEDIUM"   if max_sev >= 4 else
+        "REVIEW"   if not kc_out and len(inconclusive) else
         "LOW"
     )
     avg_conf  = round(float(attack["confidence"].mean()), 4) if len(attack) else 0.0
@@ -238,23 +279,28 @@ def _build_response(events: pd.DataFrame, source: str, pcap_info=None,
     atk_count = int(len(attack))
 
     # Top alerts (highest severity first, cap at 500 for JSON size)
-    events_sorted = events.nlargest(500, "severity")
+    events_sorted = pd.concat([attack.nlargest(500, "severity"), inconclusive,
+                               events[events["predicted"] == "Benign"]]).head(500)
     events_out    = events_sorted.to_dict(orient="records")
-
-    if narrative is None:
-        narrative = _generate_narrative(kc_out, total, atk_count, threat_level)
 
     return {
         "source":          source,
+        "filename":        filename,
+        "evidence_sha256": evidence_sha256,
+        "model_mode":      events.attrs.get("model_mode", "master"),
+        "federated_agreement_pct": events.attrs.get("federated_agreement_pct"),
         "threat_level":    threat_level,
         "total_flows":     total,
         "attack_count":    atk_count,
-        "benign_count":    int(len(events)) - atk_count,
+        "benign_count":    int((events["predicted"] == "Benign").sum()),
+        "inconclusive_count": len(inconclusive),
+        "review_reasons":  inconclusive["assessment_reason"].value_counts().to_dict()
+                           if "assessment_reason" in inconclusive else {},
         "avg_confidence":  avg_conf,
         "stages_detected": len(kc_out),
         "kill_chain":      kc_out,
         "events":          events_out,
-        "narrative":       narrative,
+        "narrative":       _generate_narrative(kc_out, total, atk_count, threat_level, len(inconclusive)),
         "pcap_info":       pcap_info,
         "analyzed_at":     datetime.now().isoformat(),
     }
@@ -267,98 +313,57 @@ def _build_response(events: pd.DataFrame, source: str, pcap_info=None,
 @app.get("/api/health")
 def health():
     models = _models
-    specialist_keys = {"ddos", "recon", "c2", "lateral", "exfil", "web", "malware"}
     return {
         "status":           "ok" if models else "degraded",
         "master_loaded":    "master" in models,
-        "specialist_count": len([k for k in models if k in specialist_keys]),
-        "total_models":     len([k for k in models if k not in ("scaler", "encoder")]),
+        "federated_loaded": "federated" in models,
+        "calibrated_models": sorted(models.get("detection_profiles", {})),
+        "total_models":     sum(mode in models for mode in ("master", "federated")),
     }
 
 
-@app.get("/api/demo")
-def demo():
-    """Return the pre-computed demo analysis results."""
-    events_path    = PROCESSED_DIR / "attack_events.csv"
-    kc_path        = PROCESSED_DIR / "kill_chain_summary.json"
-    narrative_path = PROCESSED_DIR / "attack_narrative.txt"
-
-    if not events_path.exists():
-        raise HTTPException(404, "Demo data not found. Run `python src/timeline.py` first.")
-
-    ev = pd.read_csv(events_path)
-
-    # Ensure required columns exist
-    if "confidence" not in ev.columns:
-        ev["confidence"] = 0.9
-    if "severity" not in ev.columns:
-        ev["severity"] = ev["predicted"].map(lambda c: KILL_CHAIN_META.get(c, {}).get("severity", 0))
-    if "stage" not in ev.columns:
-        ev["stage"] = ev["predicted"].map(lambda c: KILL_CHAIN_META.get(c, {}).get("stage", 0))
-    if "color" not in ev.columns:
-        ev["color"] = ev["predicted"].map(lambda c: KILL_CHAIN_META.get(c, {}).get("color", "#888"))
-    if "icon" not in ev.columns:
-        ev["icon"] = ev["predicted"].map(lambda c: KILL_CHAIN_META.get(c, {}).get("icon", "?"))
-
-    narrative = None
-    if narrative_path.exists():
-        narrative = narrative_path.read_text(encoding="utf-8")
-
-    response = _build_response(ev, "demo", narrative=narrative)
-
-    # Override kill chain with richer pre-computed summary if available
-    if kc_path.exists():
-        raw_kc = json.loads(kc_path.read_text(encoding="utf-8"))
-        normalized = {}
-        for cat, info in raw_kc.items():
-            meta = KILL_CHAIN_META.get(cat, {})
-            normalized[cat] = {
-                "stage":      info.get("stage", meta.get("stage", 0)),
-                "icon":       meta.get("icon", info.get("icon", "?")),
-                "color":      meta.get("color", info.get("color", "#888")),
-                "short":      meta.get("short", cat),
-                "count":      info.get("event_count", info.get("count", 0)),
-                "confidence": info.get("avg_confidence", info.get("confidence", 0)),
-                "severity":   meta.get("severity", info.get("max_severity", 0)),
-            }
-        response["kill_chain"] = dict(sorted(normalized.items(), key=lambda x: x[1]["stage"]))
-
-    return response
-
-
 @app.post("/api/analyze")
-async def analyze_csv(file: UploadFile = File(...)):
+async def analyze_csv(file: UploadFile = File(...), model_mode: ModelMode = "master"):
     """Analyze an uploaded CSV of network flow features."""
-    if not file.filename.lower().endswith(".csv"):
+    filename = file.filename or ""
+    if not filename.lower().endswith(".csv"):
         raise HTTPException(400, "Only .csv files accepted here.")
 
-    models  = _load_models()
+    models = _models_for_mode(model_mode)
     content = await file.read()
 
     try:
         df = pd.read_csv(io.BytesIO(content))
-        df.replace([np.inf, -np.inf], np.nan, inplace=True)
-        df.fillna(0, inplace=True)
-        events = _infer(df, models)
+        events = _infer(df, models, model_mode)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     except Exception as exc:
         raise HTTPException(500, f"Analysis error: {exc}")
 
-    return _build_response(events, "csv")
+    return _build_response(events, "csv", filename=filename,
+                           evidence_sha256=hashlib.sha256(content).hexdigest())
 
 
 @app.post("/api/analyze/pcap")
-async def analyze_pcap(file: UploadFile = File(...)):
+async def analyze_pcap(file: UploadFile = File(...), model_mode: ModelMode = "master"):
     """Analyze a raw PCAP capture — reconstructs flows, extracts features, runs models."""
-    fname = file.filename.lower()
-    if not any(fname.endswith(e) for e in (".pcap", ".pcapng", ".cap")):
+    filename = file.filename or ""
+    if not filename.lower().endswith((".pcap", ".pcapng", ".cap")):
         raise HTTPException(400, "Only .pcap / .pcapng / .cap files accepted here.")
 
-    models  = _load_models()
-    content = await file.read()
-    suffix  = "." + fname.rsplit(".", 1)[-1]
+    models = _models_for_mode(model_mode)
+    return _analyze_pcap_bytes(await file.read(), filename, models, model_mode)
 
+
+def _models_for_mode(model_mode: ModelMode) -> dict:
+    models = _load_models()
+    if model_mode not in models:
+        raise HTTPException(503, "The selected classifier is unavailable on this server.")
+    return models
+
+
+def _analyze_pcap_bytes(content: bytes, filename: str, models: dict, model_mode: ModelMode) -> dict:
+    suffix = "." + filename.lower().rsplit(".", 1)[-1]
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(content)
         tmp_path = tmp.name
@@ -373,11 +378,12 @@ async def analyze_pcap(file: UploadFile = File(...)):
             os.unlink(tmp_path)
 
     try:
-        events = _infer(df_feat, models)
+        events = _infer(df_feat, models, model_mode)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
-    return _build_response(events, "pcap", pcap_info=pcap_info)
+    return _build_response(events, "pcap", pcap_info=pcap_info, filename=filename,
+                           evidence_sha256=hashlib.sha256(content).hexdigest())
 
 
 @app.get("/api/federated")
@@ -496,11 +502,12 @@ def federated_simulate(req: FederatedSimRequest):
 
 
 class AIExplainRequest(BaseModel):
-    model: str = "llama3.2"
+    model: str | None = None
     question: str | None = None
     threat_level: str = "UNKNOWN"
     total_flows: int = 0
     attack_count: int = 0
+    inconclusive_count: int = 0
     avg_confidence: float = 0.0
     kill_chain: dict = {}
     events: list = []
@@ -513,6 +520,17 @@ def ai_status():
     return get_ollama_status()
 
 
+def _resolve_ollama_model(model: str | None) -> str:
+    if model and model.strip():
+        return model.strip()
+    status = get_ollama_status()
+    if not status["online"]:
+        raise HTTPException(503, "Ollama is offline. Start it with ollama serve.")
+    if not status["models"]:
+        raise HTTPException(503, "Ollama is online. Install a local model before requesting an explanation.")
+    return status["models"][0]
+
+
 @app.post("/api/ai/explain")
 def ai_explain(req: AIExplainRequest):
     """Use local Ollama LLM to explain the current attack, DPI & FL telemetry."""
@@ -523,6 +541,7 @@ def ai_explain(req: AIExplainRequest):
         kill_chain=req.kill_chain,
         total_flows=req.total_flows,
         attack_count=req.attack_count,
+        inconclusive_count=req.inconclusive_count,
         threat_level=req.threat_level,
         avg_confidence=req.avg_confidence,
         top_alerts=req.events[:6],
@@ -530,7 +549,7 @@ def ai_explain(req: AIExplainRequest):
         federated_info=fed_info,
     )
     result = explain_attack_with_ollama(
-        model=req.model,
+        model=_resolve_ollama_model(req.model),
         context=context,
         question=req.question,
     )
@@ -549,16 +568,23 @@ def ai_explain_stream(req: AIExplainRequest):
         kill_chain=req.kill_chain,
         total_flows=req.total_flows,
         attack_count=req.attack_count,
+        inconclusive_count=req.inconclusive_count,
         threat_level=req.threat_level,
         avg_confidence=req.avg_confidence,
         top_alerts=req.events[:6],
         pcap_info=req.pcap_info,
         federated_info=fed_info,
     )
-    return StreamingResponse(
-        stream_explain_with_ollama(model=req.model, context=context, question=req.question),
-        media_type="text/plain; charset=utf-8",
-    )
+    model = _resolve_ollama_model(req.model)
+
+    def stream():
+        try:
+            for token in stream_explain_with_ollama(model=model, context=context, question=req.question):
+                yield json.dumps({"text": token}, ensure_ascii=False) + "\n"
+        except OllamaStreamError as exc:
+            yield json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
 # Serve the frontend — must be mounted LAST so API routes take priority

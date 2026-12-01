@@ -1,7 +1,7 @@
 # FedForensic
 
 > **Privacy-Preserving Federated Network Forensics & Attack Timeline Reconstruction for IoT Networks**
-> 7 specialist ML models · Non-IID FedAvg + Differential Privacy · Wire-Level DPI (MQTT/CoAP/HTTP) · Local Ollama AI · Unified FastAPI SOC Dashboard
+> Centralized RF and Federated + DP · Wire-Level DPI (MQTT/CoAP/HTTP) · Local Ollama AI · Unified FastAPI SOC Dashboard
 
 [![Python](https://img.shields.io/badge/Python-3.11-3776ab?logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-SOC%20Dashboard-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
@@ -16,7 +16,7 @@
 
 1. **Ingest** — Upload a `.pcap` / `.pcapng` raw packet capture OR a pre-computed `.csv` flow file
 2. **Parse** — PCAP files are automatically reconstructed into network flows with 35 ML-ready features (matching CIC-IoT 2023 format)
-3. **Detect** — 8 ML models classify every flow into one of 7 threat categories
+3. **Detect** — Choose Centralized RF or Federated + DP to classify flows. Calibration flags unsupported or uncertain predictions for review.
 4. **Map** — Detected threats are mapped onto the **Lockheed Martin Cyber Kill Chain** (6 stages)
 5. **Federate** — Training runs across 5 Non-IID IoT edge nodes over HTTP using **Class-Aware FedAvg + Laplace DP** — 0 raw rows ever leave the edge device
 6. **Explain & Report** — Unified FastAPI SOC dashboard (`http://localhost:8000`) shows Kill Chain, Chart.js graphs, DPI payload table, **local Ollama AI attack explanation**, Federated Learning comparison, and PDF/CSV export
@@ -38,22 +38,10 @@ Raw Network Traffic
          src/features.py  (StandardScaler)
                     │
                     ▼
-        ┌───────────────────────┐
-        │   8 ML Models         │
-        │  ┌─────────────────┐  │
-        │  │ Master RF (7-class) │  ← primary classifier
-        │  │ model_ddos      │  │  ← Random Forest
-        │  │ model_recon     │  │  ← Random Forest
-        │  │ model_c2        │  │  ← Isolation Forest
-        │  │ model_lateral   │  │  ← Random Forest
-        │  │ model_exfil     │  │  ← XGBoost
-        │  │ model_web       │  │  ← XGBoost
-        │  │ model_malware   │  │  ← Isolation Forest
-        │  └─────────────────┘  │
-        └───────────────────────┘
+        Centralized RF or Federated + DP
+        Calibration and review checks
                     │
                     ▼
-         src/timeline.py
          Kill Chain Mapper (6 stages)
          Attack Narrative Generator
                     │
@@ -131,7 +119,27 @@ uvicorn dashboard.server:app --host 0.0.0.0 --port 8000 --reload
 
 Open **http://localhost:8000** in your browser (API docs at **http://localhost:8000/api/docs**).
 
-> The dashboard auto-loads demo data. Upload your own `.pcap` or `.csv` to analyze live traffic with full DPI and Ollama AI explanations.
+Click **Upload File** and pick either sample to try the dashboard:
+
+- [IoT sample PCAP](data/processed/demo_iot_attack.pcap) for wire-level MQTT, CoAP, and HTTP inspection.
+- [CIC-IoT sample CSV](test_traffic_for_upload.csv) for model alerts, the Kill Chain, and classifier comparison.
+
+For the AI panel, run `ollama list` to check that a model is installed. Start Ollama with `ollama serve` if it is offline. In the dashboard, click **Check Connection**, select an installed model, and click **Explain Attack** after loading evidence.
+
+### Model reliability
+
+The two Random Forest classifiers were trained on CIC-IoT 2023 feature rows. The packet parser computes per-flow measurements with different definitions for several columns. Matching column names alone cannot make a Windows capture equivalent to the training data.
+
+The dashboard calibrates the models' scores and applies a cutoff chosen on held-out CIC-IoT rows. Inputs outside the training ranges, below the cutoff, or from an unvalidated capture source are **Inconclusive**. Candidate labels and raw scores are available in the CSV export. Wire-decoded DPI remains available for captures and does not automatically create model alerts.
+
+The audit partition contained 23,334 balanced CIC-IoT CSV rows reserved from calibration and cutoff selection. Alert precision requires the predicted attack category to match the label. Coverage is the fraction of rows that received a model verdict.
+
+| Classifier | Alert precision before → after | Benign false alert rate before → after | Coverage after |
+|---|---:|---:|---:|
+| Centralized RF | 92.55% → 95.30% | 10.74% → 7.11% | 95.93% |
+| Federated + DP | 87.74% → 94.80% | 7.23% → 2.46% | 84.32% |
+
+These results apply to the balanced CSV benchmark. Measuring PCAP classification accuracy requires labeled captures processed by the same packet extractor. After replacing a model or its scaler, rebuild the calibration profile from the matching datasets with `.\venv\Scripts\python -m src.model_assessment` and restart the dashboard.
 
 ### 3. Analyze a PCAP File (CLI)
 
@@ -139,7 +147,7 @@ Open **http://localhost:8000** in your browser (API docs at **http://localhost:8
 # Extract 35 ML features from a raw PCAP capture
 python src\parser.py path\to\capture.pcap
 
-# Output: data/processed/pcap_features.csv (ready for model input)
+# Output: data/processed/pcap_features.csv (includes capture timestamps)
 ```
 
 ---
@@ -153,8 +161,6 @@ python src\parser.py path\to\capture.pcap
 | **Explain with Ollama** | Pick your local model and click **Explain Attack**, **Mitigations**, or **DPI & IoT Risk** |
 | **Federated Metrics** | Scroll to `#federated` to inspect Non-IID isolated node vs Global DP-FedAvg results |
 | **Export Report / CSV** | Export full incident report (Print-to-PDF) or download alert events CSV |
-
-> **No data uploaded?** The dashboard displays a pre-analyzed demo showing a 6/6 Kill Chain attack scenario.
 
 ---
 
@@ -246,8 +252,7 @@ network-forensics/
 │   ├── federated.py               ← Non-IID Class-Aware FedAvg + Laplace DP engine
 │   ├── fl_server.py               ← FastAPI FL aggregation server (port 8001)
 │   ├── fl_client.py               ← Independent edge client node (CSV or PCAP)
-│   ├── run_federated_demo.py      ← Launches 1 FL server + 5 isolated HTTP client processes
-│   └── sniffer.py                 ← Live packet sniffer + real-time classification
+│   └── run_federated_demo.py      ← Launches 1 FL server + 5 isolated HTTP client processes
 ├── dashboard/
 │   ├── server.py                  ← Unified FastAPI SOC backend (port 8000)
 │   └── web/                       ← HTML/CSS/JS SOC frontend (DPI, Ollama, FL)
@@ -289,7 +294,7 @@ network-forensics/
 
 - Trained on Windows, RTX 5060 Ti 16GB VRAM, 16GB DDR5
 - Dataset loaded in batches of 5 files (~350MB/batch) — never loads all 169 files at once
-- Dashboard model loading: ~500MB RAM for all models combined
+- The dashboard loads the centralized and federated classifiers. Specialist models are evaluation artifacts from `src/models.py`.
 - Inference on 1,700 flows takes < 2 seconds
 
 ---

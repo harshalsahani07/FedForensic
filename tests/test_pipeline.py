@@ -247,6 +247,8 @@ class TestParser:
         result = compute_flow_features(flow_key, packets)
         for feat in ML_FEATURES:
             assert feat in result, f"Feature '{feat}' missing from compute_flow_features output"
+        for feat in ("flow_duration", "Rate", "Srate", "Drate", "Weight"):
+            assert result[feat] == 0.0
 
     def test_compute_flow_features_multi_packet(self):
         from src.parser import compute_flow_features, ML_FEATURES
