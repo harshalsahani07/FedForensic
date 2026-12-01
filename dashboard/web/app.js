@@ -503,14 +503,24 @@ function renderModelHealth(health) {
   $$('.model-item', el.modelList).forEach(item => {
     const dot = $('.model-dot', item);
     const loaded = health?.[item.dataset.model + '_loaded'];
-    const status = loaded ? 'Available' : 'Unavailable';
-    dot.className = `model-dot ${loaded ? 'model-dot--ok' : 'model-dot--error'}`;
+    const status = typeof loaded !== 'boolean' ? 'Unknown' : loaded ? 'Available' : 'Unavailable';
+    dot.className = `model-dot ${status === 'Unknown' ? 'model-dot--unknown' : loaded ? 'model-dot--ok' : 'model-dot--error'}`;
     dot.title = status;
     dot.setAttribute('aria-label', status);
+    item.title = `${$('.model-name', item).textContent}: ${status}`;
   });
 }
 
 // ─── 9. Render: Kill Chain ────────────────────────────────────
+
+const KILL_CHAIN_ICONS = {
+  Reconnaissance: '<circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 4 4"/>',
+  WebAttack: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c-3 3-3 13 0 16M12 4c3 3 3 13 0 16"/>',
+  C2_Botnet: '<circle cx="12" cy="5" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M11 7 6 16m7-9 5 9M7 18h10"/>',
+  LateralMovement: '<path d="M4 8h13m-3-3 3 3-3 3M20 16H7m3-3-3 3 3 3"/>',
+  Exfiltration: '<path d="M12 15V4m-4 4 4-4 4 4M5 14v5h14v-5"/>',
+  DDoS: '<rect x="5" y="4" width="14" height="6" rx="1"/><rect x="5" y="14" width="14" height="6" rx="1"/><path d="M8 7h.01M8 17h.01M11 7h5M11 17h5"/>',
+};
 
 function renderKillChain(kc) {
   el.killChainNodes.innerHTML = '';
@@ -530,14 +540,13 @@ function renderKillChain(kc) {
 
     if (active) {
       node.style.borderLeftColor = color;
-      node.style.boxShadow       = `0 0 20px ${color}18`;
     }
 
     const confPct = active ? Math.round(info.confidence * 100) : 0;
 
     node.innerHTML = `
       <span class="kc-stage-num">S${info?.stage ?? idx + 1}</span>
-      <span class="kc-icon">${info?.icon ?? ''}</span>
+      <span class="kc-icon" style="color:${color}"><svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${KILL_CHAIN_ICONS[cat]}</svg></span>
       <span class="kc-name">${info?.short ?? cat.replace(/([A-Z])/g, ' $1').trim()}</span>
       ${active
         ? `<span class="kc-count">${info.count.toLocaleString()}</span>
@@ -551,20 +560,7 @@ function renderKillChain(kc) {
       }
     `;
 
-    // Staggered fade-in
-    node.style.opacity   = '0';
-    node.style.transform = 'translateY(6px)';
-    node.style.transition = `opacity 0.4s ease ${idx * 60}ms, transform 0.4s ease ${idx * 60}ms`;
-
     el.killChainNodes.appendChild(node);
-
-    // Trigger animation
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        node.style.opacity   = active ? '1' : '0.4';
-        node.style.transform = 'translateY(0)';
-      });
-    });
   });
 }
 
@@ -577,7 +573,7 @@ const CHART_DEFAULTS = {
   plugins: {
     legend: {
       labels: {
-        color:     '#94a3b8',
+        color:     '#475569',
         font:      { family: "'Inter', sans-serif", size: 11 },
         boxWidth:  10,
         padding:   12,
@@ -618,13 +614,13 @@ function renderTimelineChart(events) {
   sample.forEach((ev, i) => {
     const t = ev.predicted;
     if (!byType[t]) byType[t] = [];
-    byType[t].push({ x: useTimestamps ? (times[i] - start) / 1000 : i, y: ev.severity });
+    byType[t].push({ x: useTimestamps ? (times[i] - start) / 1000 : i, y: THREAT_LABELS[t] || t });
   });
 
   const datasets = Object.entries(byType).map(([type, pts]) => ({
     label:           THREAT_LABELS[type] || type,
     data:            pts,
-    backgroundColor: `${THREAT_COLORS[type] || '#888'}cc`,
+    backgroundColor: THREAT_COLORS[type] || '#888',
     pointRadius:     3,
     pointHoverRadius: 5,
   }));
@@ -634,7 +630,7 @@ function renderTimelineChart(events) {
   const ctx = $('#chartTimeline').getContext('2d');
   state.charts['chartTimeline'] = new Chart(ctx, {
     type: 'scatter',
-    data: { datasets },
+    data: { labels: Object.keys(byType).map(type => THREAT_LABELS[type] || type), datasets },
     options: {
       ...CHART_DEFAULTS,
       scales: {
@@ -644,10 +640,10 @@ function renderTimelineChart(events) {
           title: { display: true, text: useTimestamps ? 'Seconds since first plotted alert' : 'Event index', color: '#475569', font: { size: 10 } },
         },
         y: {
+          type: 'category',
           grid:  { color: 'rgba(0,0,0,0.05)' },
-          ticks: { color: '#475569', font: { family: "'JetBrains Mono', monospace", size: 10 }, stepSize: 1 },
-          title: { display: true, text: 'Severity', color: '#475569', font: { size: 10 } },
-          min: 0, max: 10,
+          ticks: { color: '#475569', font: { family: "'JetBrains Mono', monospace", size: 10 } },
+          title: { display: true, text: 'Threat category', color: '#475569', font: { size: 10 } },
         },
       },
     },
@@ -662,7 +658,7 @@ function renderDistChart(kc) {
   Object.entries(kc).forEach(([cat, info]) => {
     labels.push(info.short || THREAT_LABELS[cat] || cat);
     counts.push(info.count);
-    colors.push(`${info.color}cc`);
+    colors.push(info.color);
     borders.push(info.color);
   });
 
@@ -696,7 +692,7 @@ function renderConfChart(kc) {
     if (!kc[cat]) return;
     labels.push(kc[cat].short || THREAT_LABELS[cat] || cat);
     values.push(+(kc[cat].confidence * 100).toFixed(1));
-    colors.push(`${kc[cat].color}cc`);
+    colors.push(kc[cat].color);
   });
 
   const ctx = $('#chartConf').getContext('2d');
@@ -708,7 +704,7 @@ function renderConfChart(kc) {
         label: 'Confidence (%)',
         data: values,
         backgroundColor: colors,
-        borderColor: colors.map(c => c.replace('cc', '')),
+        borderColor: colors,
         borderWidth: 1,
         borderRadius: 4,
       }],
@@ -717,7 +713,7 @@ function renderConfChart(kc) {
       ...CHART_DEFAULTS,
       scales: {
         x: { grid: { color: 'rgba(0,0,0,0.05)' }, ticks: { color: '#475569', font: { family: "'JetBrains Mono', monospace", size: 10 } } },
-        y: { grid: { color: 'rgba(0,0,0,0.05)' }, ticks: { color: '#475569', font: { family: "'JetBrains Mono', monospace", size: 10 } }, min: 0, max: 100 },
+        y: { grid: { color: 'rgba(0,0,0,0.05)' }, ticks: { color: '#475569', font: { family: "'JetBrains Mono', monospace", size: 11 }, callback: value => value + '%' }, title: { display: true, text: 'Confidence (%)', color: '#475569' }, min: 0, max: 100 },
       },
     },
   });
@@ -732,7 +728,7 @@ function renderVolumeChart(kc) {
     if (!kc[cat]) return;
     labels.push(kc[cat].short || THREAT_LABELS[cat] || cat);
     values.push(kc[cat].count);
-    colors.push(`${kc[cat].color}99`);
+    colors.push(kc[cat].color);
   });
 
   const ctx = $('#chartVolume').getContext('2d');
@@ -751,8 +747,8 @@ function renderVolumeChart(kc) {
       ...CHART_DEFAULTS,
       indexAxis: 'y',
       scales: {
-        x: { grid: { color: 'rgba(0,0,0,0.05)' }, ticks: { color: '#475569', font: { family: "'JetBrains Mono', monospace", size: 10 } } },
-        y: { grid: { display: false }, ticks: { color: '#94a3b8', font: { family: "'Inter', sans-serif", size: 11 } } },
+        x: { beginAtZero: true, grid: { color: 'rgba(0,0,0,0.05)' }, ticks: { color: '#475569', precision: 0, font: { family: "'JetBrains Mono', monospace", size: 11 } }, title: { display: true, text: 'Events', color: '#475569' } },
+        y: { grid: { display: false }, ticks: { color: '#475569', font: { family: "'Inter', sans-serif", size: 11 } } },
       },
     },
   });
@@ -1077,8 +1073,9 @@ function wireEvents() {
   // Nav links — smooth scroll to section
   $$('.nav-item').forEach(link => {
     link.addEventListener('click', e => {
-      $$('.nav-item').forEach(l => l.classList.remove('nav-item--active'));
+      $$('.nav-item').forEach(l => { l.classList.remove('nav-item--active'); l.removeAttribute('aria-current'); });
       link.classList.add('nav-item--active');
+      link.setAttribute('aria-current', 'location');
     });
   });
 

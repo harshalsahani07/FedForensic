@@ -14,7 +14,7 @@
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=14" />
 </head>
 <body>
 
@@ -31,53 +31,44 @@
     <aside class="sidebar" id="sidebar">
 
       <div class="sidebar__brand">
-        <!-- Shield SVG logo -->
-        <svg class="brand-logo" viewBox="0 0 36 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <path d="M18 2L4 8v12c0 8.284 6.055 14.608 14 16 7.945-1.392 14-7.716 14-16V8L18 2z" fill="url(#shield-grad)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
-          <text x="18" y="26" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="700" fill="white" letter-spacing="0.5">FF</text>
-          <defs>
-            <linearGradient id="shield-grad" x1="4" y1="2" x2="32" y2="40" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#2563eb" />
-              <stop offset="100%" stop-color="#1e3a8a" />
-            </linearGradient>
-          </defs>
-        </svg>
-        <div class="brand-text">
-          <span class="brand-name">FedForensic</span>
-          <span class="brand-version">v1.0  ·  SOC</span>
-        </div>
+        <img class="brand-logo" src="assets/fedforensic-logo.png" alt="FedForensic" />
       </div>
 
       <!-- Threat level badge (updates dynamically) -->
+      <div class="sidebar__threat">
+      <p class="sidebar-section-label sidebar__threat-title">Current Threat Level</p>
       <div class="sidebar__threat-badge" id="threatBadge" data-level="loading">
         <span class="threat-pulse" aria-hidden="true"></span>
         <span class="threat-label" id="threatLabel">Awaiting analysis</span>
       </div>
+      </div>
 
       <nav class="sidebar__nav" aria-label="Main navigation">
-        <a href="#overview"  class="nav-item nav-item--active" data-section="overview">
-          <svg class="nav-icon" viewBox="0 0 20 20"><rect x="2" y="2" width="7" height="7" rx="1.5"/><rect x="11" y="2" width="7" height="7" rx="1.5"/><rect x="2" y="11" width="7" height="7" rx="1.5"/><rect x="11" y="11" width="7" height="7" rx="1.5"/></svg>
-          Overview
+        <p class="sidebar-section-label nav-group-label">Investigation</p>
+        <a href="#overview" class="nav-item nav-item--active" data-section="overview" title="Overview" aria-current="location">
+          <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="6" height="6"/><rect x="11" y="3" width="6" height="6"/><rect x="3" y="11" width="6" height="6"/><rect x="11" y="11" width="6" height="6"/></svg>
+          <span class="nav-label">Overview</span>
         </a>
-        <a href="#killchain" class="nav-item" data-section="killchain">
-          <svg class="nav-icon" viewBox="0 0 20 20"><path d="M3 10h14M13 6l4 4-4 4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Kill Chain
+        <a href="#killchain" class="nav-item" data-section="killchain" title="Attack Kill Chain">
+          <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="2"/><circle cx="10" cy="10" r="2"/><circle cx="16" cy="10" r="2"/><path d="M6 10h2m4 0h2"/></svg>
+          <span class="nav-label">Attack Kill Chain</span>
         </a>
-        <a href="#alerts"    class="nav-item" data-section="alerts">
-          <svg class="nav-icon" viewBox="0 0 20 20"><path d="M10 2a6 6 0 016 6c0 3.5-1.5 5.5-2 7H6c-.5-1.5-2-3.5-2-7a6 6 0 016-6zM8 17h4" stroke-width="1.5" stroke-linecap="round"/></svg>
-          Alerts
+        <a href="#alerts" class="nav-item" data-section="alerts" title="Security Alerts">
+          <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3 2 17h16L10 3zM10 8v4m0 2.5h.01"/></svg>
+          <span class="nav-label">Security Alerts</span>
         </a>
-        <a href="#narrative" class="nav-item" data-section="narrative">
-          <svg class="nav-icon" viewBox="0 0 20 20"><path d="M4 5h12M4 9h12M4 13h8" stroke-width="1.5" stroke-linecap="round"/></svg>
-          Narrative
+        <a href="#narrative" class="nav-item" data-section="narrative" title="Incident Narrative">
+          <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7l3 3V17H5zM12 2.5v3h3M7.5 9h5M7.5 12h5M7.5 15h3"/></svg>
+          <span class="nav-label">Incident Narrative</span>
         </a>
-        <a href="#aiAnalyst" class="nav-item" data-section="aiAnalyst">
-          <svg class="nav-icon" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6" stroke-width="1.5"/><path d="M8 9h.01M12 9h.01M7.5 12.5c1.2 1 3.8 1 5 0" stroke-width="1.5" stroke-linecap="round"/></svg>
-          Ollama AI
+        <p class="sidebar-section-label nav-group-label">Intelligence</p>
+        <a href="#aiAnalyst" class="nav-item" data-section="aiAnalyst" title="Ollama AI Analyst">
+          <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h12v9H9l-4 3v-3H4zM7 8h6M7 10.5h4"/></svg>
+          <span class="nav-label">Ollama AI Analyst</span>
         </a>
-        <a href="#federated" class="nav-item" data-section="federated">
-          <svg class="nav-icon" viewBox="0 0 20 20"><circle cx="10" cy="4" r="2.2" stroke-width="1.5"/><circle cx="4" cy="15" r="2.2" stroke-width="1.5"/><circle cx="16" cy="15" r="2.2" stroke-width="1.5"/><path d="M9 6L5 13M11 6l4 7M6.5 15h7" stroke-width="1.3"/></svg>
-          Federated
+        <a href="#federated" class="nav-item" data-section="federated" title="Federated Learning">
+          <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="4" r="2"/><circle cx="4" cy="15" r="2"/><circle cx="16" cy="15" r="2"/><path d="M9 6 5 13m6-7 4 7m-9 2h8"/></svg>
+          <span class="nav-label">Federated Learning</span>
         </a>
       </nav>
 
@@ -88,10 +79,6 @@
           <li class="model-item" data-model="master"><span class="model-dot model-dot--loading" role="img" aria-label="Checking status"></span><span class="model-name">Centralized RF</span></li>
           <li class="model-item" data-model="federated"><span class="model-dot model-dot--loading" role="img" aria-label="Checking status"></span><span class="model-name">Federated + DP</span></li>
         </ul>
-      </div>
-
-      <div class="sidebar__footer">
-        <span>CIC-IoT 2023</span>
       </div>
 
     </aside>
@@ -233,7 +220,7 @@
 
         <!-- ── Section: Charts ────────────────────────────────── -->
         <div class="charts-grid" aria-label="Analysis charts">
-          <div class="chart-card">
+          <div class="chart-card chart-card--timeline">
             <div class="chart-card__header">
               <h3 class="chart-title">Attack Timeline</h3>
               <span class="chart-subtitle" id="timelineSubtitle"></span>
@@ -301,7 +288,6 @@
           <section id="narrative" class="panel panel--terminal" aria-label="Incident narrative">
             <div class="panel__header">
               <h3 class="panel-title">Incident Narrative</h3>
-              <span class="terminal-badge">● LIVE</span>
             </div>
             <div class="terminal-body">
               <pre class="terminal-text" id="narrativeText">Upload evidence to begin.</pre>
@@ -402,14 +388,10 @@
           </div>
         </section>
 
-        <footer class="page-footer">
-          FedForensic · CIC-IoT 2023 · 7 ML Models · Lockheed Martin Kill Chain
-        </footer>
-
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>
