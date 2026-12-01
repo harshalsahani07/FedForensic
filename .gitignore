@@ -29,4 +29,5 @@ data/processed/*.csv
 !data/processed/attack_events.csv
 
 # Large serialized models (exceed GitHub 50MB/100MB warnings)
-models/*.joblib
+models/*.joblib
+!models/model_federated.joblib

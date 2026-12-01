@@ -80,12 +80,17 @@ No individual edge node can detect all 7 threat categories alone (**44.58%** ave
 | Raw rows sent to server | — | **0 rows (183.93 MB kept on edge)** | 280,000 rows |
 | Model weights uploaded | — | **35.58 MB total across 3 rounds** | — |
 
-Run the standalone Non-IID simulation OR the live 6-process HTTP server + 5 client demo:
+The dashboard uses the bundled `models/model_federated.joblib` for **Federated + DP** inference. To rerun the benchmark or the HTTP training demo, first place the [CIC-IoT 2023 source CSVs](#dataset) directly in `data/raw/CIC(iot)/`, or copy the matching `X_train.csv`, `X_test.csv`, `y_train.csv`, and `y_test.csv` into `data/processed/`.
+
+Run these commands from the repository root after installing the dependencies:
+
 ```powershell
-venv\Scripts\activate
-python src\federated.py             # Generates isolated data/clients/*.csv + Non-IID benchmark
-python src\run_federated_demo.py    # Starts FastAPI FL server (:8001) + 5 HTTP edge clients
+.\venv\Scripts\python src\features.py           # Run this if starting from source CSVs
+.\venv\Scripts\python src\federated.py          # Train the model and generate the five client CSVs
+.\venv\Scripts\python src\run_federated_demo.py # Optional: rerun training over HTTP on port 8001
 ```
+
+The dashboard's **Run 5-Node FedAvg + DP** control uses those same client CSVs and the held-out test set. After retraining, follow the calibration instructions under [Model reliability](#model-reliability) before using the new model in the dashboard. If you regenerated the scaler with `src/features.py`, also rerun `src/models.py` so the centralized classifier uses the same preprocessing.
 
 *(You can also connect a real local PCAP capture as a node: `python src\fl_client.py --node 6 --pcap path\to\capture.pcap`)*
 
@@ -96,30 +101,25 @@ python src\run_federated_demo.py    # Starts FastAPI FL server (:8001) + 5 HTTP 
 ### 1. Clone & Set Up
 
 ```powershell
-git clone <repo-url>
-cd network-forensics
+git clone https://github.com/harshalsahani07/FedForensic.git
+cd FedForensic
 
-# Create virtual environment
-python -m venv venv
-venv\Scripts\activate
+# Create a Python 3.11 virtual environment
+py -3.11 -m venv venv
 
 # Install dependencies
-pip install -r requirements.txt
+.\venv\Scripts\python -m pip install -r requirements.txt
 ```
 
 ### 2. Run the Unified SOC Dashboard
 
 ```powershell
-# Optional: ensure Ollama is running locally for AI attack explanations
-ollama serve
-
-venv\Scripts\activate
-uvicorn dashboard.server:app --host 0.0.0.0 --port 8000 --reload
+.\venv\Scripts\python -m uvicorn dashboard.server:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 Open **http://localhost:8000** in your browser (API docs at **http://localhost:8000/api/docs**).
 
-Click **Upload File** and pick either sample to try the dashboard:
+Select **Federated + DP** and click **Upload File** to try the pretrained model with either sample. `/api/health` reports `federated_loaded: true` when it is ready.
 
 - [IoT sample PCAP](data/processed/demo_iot_attack.pcap) for wire-level MQTT, CoAP, and HTTP inspection.
 - [CIC-IoT sample CSV](test_traffic_for_upload.csv) for model alerts, the Kill Chain, and classifier comparison.
