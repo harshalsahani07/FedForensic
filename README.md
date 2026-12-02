@@ -161,7 +161,7 @@ python src\parser.py path\to\capture.pcap
 | **Upload File** | Click **Upload File** → select `.csv` (CICFlowMeter) or `.pcap`/`.pcapng` (auto DPI + ML) |
 | **View Kill Chain & Alerts** | Interactive 6-stage Kill Chain, 4 Chart.js charts, and `#alerts` sortable table |
 | **Explain with Ollama** | Pick your local model and click **Explain Attack**, **Mitigations**, or **DPI & IoT Risk** |
-| **Federated Metrics** | Scroll to `#federated` to inspect Non-IID isolated node vs Global DP-FedAvg results |
+| **Federated Metrics** | Open **Federated Learning** from the dashboard to inspect Non-IID isolated node vs Global DP-FedAvg results |
 | **Run a Federated Simulation** | Select an ε value and click **Run 5-Node FedAvg + DP** to train five simulated nodes over three rounds |
 | **Export Report / CSV** | Export full incident report (Print-to-PDF) or download alert events CSV |
 
