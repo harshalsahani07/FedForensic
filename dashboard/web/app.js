@@ -300,9 +300,11 @@ async function loadFederatedSection(preloaded = null) {
     const c   = fed.centralized || {};
     const f   = fed.federated || {};
     const tr  = fed.privacy_accuracy_tradeoff || {};
+    const gain = tr.federation_gain_pct ?? 0;
 
     if (el.fedConfigBadge) {
-      el.fedConfigBadge.textContent = `${cfg.n_clients || 5} Non-IID Nodes · ${cfg.n_rounds || 3} Rounds · DP ε=${cfg.epsilon ?? 2.0}`;
+      const dataset = fed.dataset === 'synthetic_demo' ? 'Synthetic demo' : 'CIC-IoT 2023';
+      el.fedConfigBadge.textContent = `${dataset} · ${cfg.n_clients || 5} Non-IID Nodes · ${cfg.n_rounds || 3} Rounds · DP ε=${cfg.epsilon ?? 2.0}`;
     }
 
     const http = fed.http_audit?.privacy_audit;
@@ -315,7 +317,7 @@ async function loadFederatedSection(preloaded = null) {
     el.fedMetricsGrid.innerHTML = `
       <div class="fed-stat"><span class="stat-label">Avg Isolated Node</span><span class="fed-stat-val" style="color:#d97706">${((tr.avg_local_acc || 0) * 100).toFixed(2)}%</span></div>
       <div class="fed-stat"><span class="stat-label">Federated + DP Global</span><span class="fed-stat-val" style="color:#059669">${((f.accuracy || 0) * 100).toFixed(2)}%</span></div>
-      <div class="fed-stat"><span class="stat-label">Gain vs Solo Node</span><span class="fed-stat-val" style="color:#0d83fd">+${(tr.federation_gain_pct || 0).toFixed(2)}%</span></div>
+      <div class="fed-stat"><span class="stat-label">Gain vs Solo Node</span><span class="fed-stat-val" style="color:#0d83fd">${gain >= 0 ? '+' : ''}${gain.toFixed(2)}%</span></div>
       <div class="fed-stat"><span class="stat-label">Privacy Cost (ε=${cfg.epsilon ?? 2.0})</span><span class="fed-stat-val" style="color:#6f42c1">${(tr.privacy_cost_pct || 0).toFixed(2)}%</span></div>
     `;
 
@@ -351,9 +353,9 @@ async function loadFederatedSection(preloaded = null) {
       el.fedClassTbody.innerHTML = classRows + roundRows;
     }
 
-    if (fed.plot_url && el.fedPlotWrap && el.fedPlotImg) {
-      el.fedPlotImg.src = fed.plot_url;
-      el.fedPlotWrap.hidden = false;
+    if (el.fedPlotWrap && el.fedPlotImg) {
+      el.fedPlotWrap.hidden = !fed.plot_url;
+      if (fed.plot_url) el.fedPlotImg.src = fed.plot_url;
     }
   } catch {
     if (el.fedAuditBadge) el.fedAuditBadge.textContent = 'Run python src/federated.py to populate';
@@ -373,9 +375,11 @@ async function runFederatedSimulation() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ epsilon: eps }),
     });
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || res.statusText);
-    await loadFederatedSection(body);
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      throw new Error(typeof body?.detail === 'string' ? body.detail : `Simulation failed (HTTP ${res.status})`);
+    }
+    await loadFederatedSection(await res.json());
   } catch (err) {
     if (el.fedAuditBadge) el.fedAuditBadge.textContent = `⚠️ ${err.message}`;
   } finally {

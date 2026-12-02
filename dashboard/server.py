@@ -41,24 +41,25 @@ from src.llm_analyst import (  # noqa: E402
     stream_explain_with_ollama,
 )
 from src.federated import (  # noqa: E402
+    CLASS_NAMES,
     EDGE_NODE_PROFILES,
+    EPSILON,
+    ROUND_TREES,
+    TREES_PER_CLIENT,
     FederatedForestClassifier,
     add_dp_noise_to_forest,
     fedavg_random_forest,
     load_federated_model,
+    split_into_clients,
     train_local_model,
 )
+from sklearn.ensemble import RandomForestClassifier  # noqa: E402
 from sklearn.metrics import accuracy_score, f1_score, classification_report  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Domain knowledge: class names, kill chain metadata
 # ─────────────────────────────────────────────────────────────────────────────
-CLASS_NAMES = [
-    "Benign", "C2_Botnet", "DDoS", "Exfiltration",
-    "LateralMovement", "Reconnaissance", "WebAttack",
-]
-
 KILL_CHAIN_META = {
     "Reconnaissance":  {"stage": 1, "icon": "🔍", "color": "#f59e0b", "short": "Recon",    "severity": 3},
     "WebAttack":       {"stage": 2, "icon": "🌐", "color": "#ec4899", "short": "Web Atk",  "severity": 6},
@@ -388,7 +389,11 @@ def _analyze_pcap_bytes(content: bytes, filename: str, models: dict, model_mode:
 
 @app.get("/api/federated")
 def federated_summary():
-    """Return Non-IID Federated Learning + DP metrics and HTTP multi-process audit."""
+    """Return the latest simulation or the bundled benchmark and HTTP audit."""
+    latest_simulation = getattr(app.state, "federated_simulation", None)
+    if latest_simulation is not None:
+        return latest_simulation
+
     fed_path = PROCESSED_DIR / "federated_results.json"
     if not fed_path.exists():
         raise HTTPException(404, "Federated results not found. Run `python src/federated.py` first.")
@@ -400,6 +405,7 @@ def federated_summary():
     )
     plot_path = PROCESSED_DIR / "plot_11_federated_comparison.png"
     data["plot_url"] = "/api/federated/plot" if plot_path.exists() else None
+    data["dataset"] = "cic_iot_2023"
     return data
 
 
@@ -413,92 +419,145 @@ def federated_plot():
 
 
 class FederatedSimRequest(BaseModel):
-    epsilon: float = 2.0
+    epsilon: float = EPSILON
+
+
+def _federated_demo_data():
+    """Generate repeatable feature rows with overlapping classes and a held-out split."""
+    rng = np.random.default_rng(42)
+    centers = np.zeros((len(CLASS_NAMES), len(ML_FEATURES)))
+    centers[:, :8] = rng.normal(scale=1.4, size=(len(CLASS_NAMES), 8))
+
+    y_train = pd.Series(np.repeat(np.arange(len(CLASS_NAMES)), 180))
+    y_test = pd.Series(np.repeat(np.arange(len(CLASS_NAMES)), 70))
+    X_train = pd.DataFrame(
+        centers[y_train] + rng.normal(size=(len(y_train), len(ML_FEATURES))), columns=ML_FEATURES,
+    )
+    X_test = pd.DataFrame(
+        centers[y_test] + rng.normal(size=(len(y_test), len(ML_FEATURES))), columns=ML_FEATURES,
+    )
+    return split_into_clients(X_train, y_train, verbose=False), X_test, y_test
+
+
+def _federated_scores(y_test, predictions):
+    report = classification_report(
+        y_test, predictions, labels=range(len(CLASS_NAMES)), target_names=CLASS_NAMES,
+        output_dict=True, zero_division=0,
+    )
+    return {
+        "accuracy": round(float(accuracy_score(y_test, predictions)), 4),
+        "f1": round(float(report["weighted avg"]["f1-score"]), 4),
+        "per_class": {name: round(float(report[name]["f1-score"]), 4) for name in CLASS_NAMES},
+    }
+
+
+def _federated_baselines(clients, X_test, y_test):
+    X_train = pd.concat([X for X, _ in clients], ignore_index=True)
+    y_train = pd.concat([y for _, y in clients], ignore_index=True)
+    central_model = RandomForestClassifier(
+        n_estimators=len(clients) * TREES_PER_CLIENT, max_depth=15,
+        class_weight="balanced", n_jobs=-1, random_state=42,
+    ).fit(X_train, y_train)
+
+    local_nodes = []
+    for prof, (X_c, y_c) in zip(EDGE_NODE_PROFILES, clients):
+        model = train_local_model(prof["node_id"], X_c, y_c, round_idx=0, verbose=False)
+        predictions = model.predict(X_test)
+        known = set(y_c.unique())
+        local_nodes.append({
+            "node_id": prof["node_id"],
+            "name": prof["name"],
+            "desc": prof["desc"],
+            "n_rows": len(X_c),
+            "known_classes": [name for i, name in enumerate(CLASS_NAMES) if i in known],
+            "unseen_classes": [name for i, name in enumerate(CLASS_NAMES) if i not in known],
+            "local_only_accuracy": round(float(accuracy_score(y_test, predictions)), 4),
+            "local_only_f1": round(float(f1_score(y_test, predictions, average="weighted", zero_division=0)), 4),
+        })
+
+    return _federated_scores(y_test, central_model.predict(X_test)), local_nodes
 
 
 @app.post("/api/federated/simulate")
 def federated_simulate(req: FederatedSimRequest):
-    """
-    Run an interactive 3-round Non-IID FedAvg + Laplace DP evaluation across
-    the 5 isolated edge client CSVs using the requested privacy budget (epsilon).
-    """
-    if req.epsilon <= 0 or req.epsilon > 20:
+    """Run three rounds of Non-IID FedAvg + Laplace DP on local or demo data."""
+    if not 0.01 <= req.epsilon <= 20:
         raise HTTPException(400, "epsilon must be between 0.01 and 20.0")
 
     clients_dir = ROOT / "data" / "clients"
     x_test_path = PROCESSED_DIR / "X_test.csv"
     y_test_path = PROCESSED_DIR / "y_test.csv"
-    fed_path    = PROCESSED_DIR / "federated_results.json"
+    client_paths = [clients_dir / f"{prof['slug']}.csv" for prof in EDGE_NODE_PROFILES]
+    base_data = {}
+    if all(path.is_file() for path in [x_test_path, y_test_path, *client_paths]):
+        dataset = "cic_iot_2023"
+        X_test = pd.read_csv(x_test_path)
+        y_test = pd.read_csv(y_test_path).iloc[:, 0]
+        clients = []
+        for path in client_paths:
+            frame = pd.read_csv(path)
+            clients.append((frame.drop(columns=["label"]), frame["label"].astype(int)))
 
-    if not clients_dir.exists() or not x_test_path.exists():
-        raise HTTPException(404, "Client datasets or X_test.csv not found. Run `python src/federated.py` first.")
+        fed_path = PROCESSED_DIR / "federated_results.json"
+        if fed_path.is_file():
+            base_data = json.loads(fed_path.read_text(encoding="utf-8"))
+    else:
+        dataset = "synthetic_demo"
+        clients, X_test, y_test = _federated_demo_data()
 
-    X_test = pd.read_csv(x_test_path)
-    y_test = pd.read_csv(y_test_path).squeeze()
-    base_data = json.loads(fed_path.read_text(encoding="utf-8")) if fed_path.exists() else {}
-
-    node_frames = []
-    for prof in EDGE_NODE_PROFILES:
-        csv_p = clients_dir / f"{prof['slug']}.csv"
-        if not csv_p.exists():
-            raise HTTPException(404, f"Missing edge node file: {csv_p.name}")
-        df_n = pd.read_csv(csv_p)
-        node_frames.append((prof, df_n.drop(columns=["label"]), df_n["label"].astype(int)))
+    centralized = base_data.get("centralized")
+    local_nodes = base_data.get("local_nodes")
+    if not centralized or not local_nodes:
+        centralized, local_nodes = _federated_baselines(clients, X_test, y_test)
 
     global_model = None
     round_history = []
-    round_trees = [15, 15, 10]
-    for r_idx, nt in enumerate(round_trees, start=1):
+    for r_idx, nt in enumerate(ROUND_TREES, start=1):
         noisy_batch = []
-        for prof, X_c, y_c in node_frames:
+        for prof, (X_c, y_c) in zip(EDGE_NODE_PROFILES, clients):
             m = train_local_model(prof["node_id"], X_c, y_c, n_trees=nt, round_idx=r_idx, verbose=False)
             noisy_batch.append(
                 add_dp_noise_to_forest(m, epsilon=req.epsilon, seed=1000 * r_idx + prof["node_id"])
             )
         global_model = fedavg_random_forest(noisy_batch, existing_global=global_model, n_classes=len(CLASS_NAMES))
-        y_pr = global_model.predict(X_test)
+        predictions = global_model.predict(X_test)
         round_history.append({
             "round": r_idx,
             "total_trees": global_model.n_estimators,
-            "accuracy": round(float(accuracy_score(y_test, y_pr)), 4),
-            "f1": round(float(f1_score(y_test, y_pr, average="weighted", zero_division=0)), 4),
+            "accuracy": round(float(accuracy_score(y_test, predictions)), 4),
+            "f1": round(float(f1_score(y_test, predictions, average="weighted", zero_division=0)), 4),
         })
 
-    y_pred = global_model.predict(X_test)
-    acc_fed = round(float(accuracy_score(y_test, y_pred)), 4)
-    f1_fed  = round(float(f1_score(y_test, y_pred, average="weighted", zero_division=0)), 4)
-    rep_fed = classification_report(y_test, y_pred, target_names=CLASS_NAMES, output_dict=True, zero_division=0)
-
-    central_acc = base_data.get("centralized", {}).get("accuracy", 0.8820)
-    central_f1  = base_data.get("centralized", {}).get("f1", 0.8837)
-    local_nodes = base_data.get("local_nodes", [])
-    avg_local = float(np.mean([n["local_only_accuracy"] for n in local_nodes])) if local_nodes else 0.4458
-
-    updated = dict(base_data)
-    updated["config"] = {
-        **base_data.get("config", {}),
-        "epsilon": round(float(req.epsilon), 2),
-        "n_clients": len(node_frames),
-        "n_rounds": len(round_trees),
-        "total_trees": global_model.n_estimators,
+    federated = _federated_scores(y_test, predictions)
+    accuracy_delta = federated["accuracy"] - centralized["accuracy"]
+    avg_local = float(np.mean([node["local_only_accuracy"] for node in local_nodes]))
+    results = {
+        "dataset": dataset,
+        "config": {
+            **base_data.get("config", {}),
+            "epsilon": req.epsilon,
+            "n_clients": len(clients),
+            "n_rounds": len(ROUND_TREES),
+            "trees_per_client": TREES_PER_CLIENT,
+            "total_trees": global_model.n_estimators,
+        },
+        "centralized": centralized,
+        "federated": federated,
+        "local_nodes": local_nodes,
+        "round_history": round_history,
+        "privacy_accuracy_tradeoff": {
+            "accuracy_delta": round(accuracy_delta, 4),
+            "f1_delta": round(federated["f1"] - centralized["f1"], 4),
+            "privacy_cost_pct": round(abs(accuracy_delta) * 100, 2),
+            "avg_local_acc": round(avg_local, 4),
+            "federation_gain_pct": round((federated["accuracy"] - avg_local) * 100, 2),
+        },
+        "generated_at": datetime.now().isoformat(),
+        "http_audit": None,
+        "plot_url": None,
     }
-    updated["federated"] = {
-        "accuracy": acc_fed,
-        "f1": f1_fed,
-        "per_class": {cls: round(float(rep_fed[cls]["f1-score"]), 4) for cls in CLASS_NAMES if cls in rep_fed},
-    }
-    updated["round_history"] = round_history
-    updated["privacy_accuracy_tradeoff"] = {
-        "accuracy_delta": round(acc_fed - central_acc, 4),
-        "f1_delta": round(f1_fed - central_f1, 4),
-        "privacy_cost_pct": round(abs(central_acc - acc_fed) * 100, 2),
-        "avg_local_acc": round(avg_local, 4),
-        "federation_gain_pct": round((acc_fed - avg_local) * 100, 2),
-    }
-    updated["generated_at"] = datetime.now().isoformat()
-    fed_path.write_text(json.dumps(updated, indent=2), encoding="utf-8")
-
-    return federated_summary()
+    app.state.federated_simulation = results
+    return results
 
 
 class AIExplainRequest(BaseModel):

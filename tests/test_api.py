@@ -432,22 +432,58 @@ class TestTimelineArtifacts:
         assert len(text.strip()) > 100
 
 
-class TestEvidenceAnalysis:
-    @pytest.fixture
-    def client_request(self, monkeypatch):
+@pytest.fixture
+def client_request(monkeypatch):
+    from dashboard import server
+
+    monkeypatch.setattr(server, "_load_models", lambda: MOCK_MODELS)
+
+    def request(method, path, **kwargs):
+        async def send():
+            transport = httpx.ASGITransport(app=server.app, client=("127.0.0.1", 12345))
+            async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+                return await client.request(method, path, **kwargs)
+
+        return asyncio.run(send())
+
+    return request
+
+
+class TestFederatedSimulation:
+    def test_simulation_runs_on_fresh_checkout(self, monkeypatch, tmp_path, client_request):
         from dashboard import server
 
-        monkeypatch.setattr(server, "_load_models", lambda: MOCK_MODELS)
+        processed = tmp_path / "data" / "processed"
+        processed.mkdir(parents=True)
+        benchmark = processed / "federated_results.json"
+        benchmark_contents = '{"centralized": {"accuracy": 0.882}}'
+        benchmark.write_text(benchmark_contents, encoding="utf-8")
+        monkeypatch.setattr(server, "ROOT", tmp_path)
+        monkeypatch.setattr(server, "PROCESSED_DIR", processed)
+        monkeypatch.setattr(server.app.state, "federated_simulation", None, raising=False)
 
-        def request(method, path, **kwargs):
-            async def send():
-                transport = httpx.ASGITransport(app=server.app, client=("127.0.0.1", 12345))
-                async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
-                    return await client.request(method, path, **kwargs)
+        response = client_request("POST", "/api/federated/simulate", json={"epsilon": 0.5})
 
-            return asyncio.run(send())
+        assert response.status_code == 200
+        results = response.json()
+        assert results["dataset"] == "synthetic_demo"
+        assert results["config"]["epsilon"] == 0.5
+        assert results["config"]["n_clients"] == len(results["local_nodes"]) == 5
+        assert [round_["total_trees"] for round_ in results["round_history"]] == [75, 150, 200]
+        assert set(results["centralized"]["per_class"]) == set(results["federated"]["per_class"]) == set(CLASS_NAMES)
+        assert results["http_audit"] is None
+        assert results["plot_url"] is None
+        assert client_request("GET", "/api/federated").json() == results
+        assert benchmark.read_text(encoding="utf-8") == benchmark_contents
 
-        return request
+    @pytest.mark.parametrize("epsilon", [0, 0.009, 21])
+    def test_simulation_rejects_out_of_range_epsilon(self, epsilon, client_request):
+        response = client_request("POST", "/api/federated/simulate", json={"epsilon": epsilon})
+
+        assert response.status_code == 400
+
+
+class TestEvidenceAnalysis:
 
     def test_demo_fixture_decodes_wire_protocols_and_alerts(self, tmp_path):
         from generate_demo_pcap import DEMO_PCAP, generate_demo_pcap

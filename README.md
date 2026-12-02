@@ -90,7 +90,9 @@ Run these commands from the repository root after installing the dependencies:
 .\venv\Scripts\python src\run_federated_demo.py # Optional: rerun training over HTTP on port 8001
 ```
 
-The dashboard's **Run 5-Node FedAvg + DP** control uses those same client CSVs and the held-out test set. After retraining, follow the calibration instructions under [Model reliability](#model-reliability) before using the new model in the dashboard. If you regenerated the scaler with `src/features.py`, also rerun `src/models.py` so the centralized classifier uses the same preprocessing.
+The dashboard's **Run 5-Node FedAvg + DP** control works on a fresh clone. It trains on a small, reproducible dataset labeled **Synthetic demo** and uses held-out synthetic rows to calculate the scores. When all five client CSVs and both held-out test CSVs are available locally, the control uses those files for the **CIC-IoT 2023** simulation. The dashboard keeps the latest simulation results until the server restarts.
+
+After retraining with `src/federated.py`, follow the calibration instructions under [Model reliability](#model-reliability) before using the new model in the dashboard. If you regenerated the scaler with `src/features.py`, also rerun `src/models.py` so the centralized classifier uses the same preprocessing.
 
 *(You can also connect a real local PCAP capture as a node: `python src\fl_client.py --node 6 --pcap path\to\capture.pcap`)*
 
@@ -160,6 +162,7 @@ python src\parser.py path\to\capture.pcap
 | **View Kill Chain & Alerts** | Interactive 6-stage Kill Chain, 4 Chart.js charts, and `#alerts` sortable table |
 | **Explain with Ollama** | Pick your local model and click **Explain Attack**, **Mitigations**, or **DPI & IoT Risk** |
 | **Federated Metrics** | Scroll to `#federated` to inspect Non-IID isolated node vs Global DP-FedAvg results |
+| **Run a Federated Simulation** | Select an ε value and click **Run 5-Node FedAvg + DP** to train five simulated nodes over three rounds |
 | **Export Report / CSV** | Export full incident report (Print-to-PDF) or download alert events CSV |
 
 ---
