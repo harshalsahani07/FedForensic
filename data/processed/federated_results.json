@@ -4,7 +4,7 @@
     "n_rounds": 3,
     "trees_per_client": 40,
     "total_trees": 200,
-    "epsilon": 1.0,
+    "epsilon": 2.0,
     "dp_mechanism": "Laplace",
     "partitioning": "Non-IID (Domain-Skewed IoT Profiles)",
     "fl_algorithm": "Class-Aware FedAvg (Forest Fusion)",
@@ -24,16 +24,16 @@
     }
   },
   "federated": {
-    "accuracy": 0.7986,
-    "f1": 0.7995,
+    "accuracy": 0.8498,
+    "f1": 0.8511,
     "per_class": {
-      "Benign": 0.78,
-      "C2_Botnet": 0.9928,
-      "DDoS": 0.9958,
-      "Exfiltration": 0.6652,
-      "LateralMovement": 0.7772,
-      "Reconnaissance": 0.6652,
-      "WebAttack": 0.72
+      "Benign": 0.8159,
+      "C2_Botnet": 0.9944,
+      "DDoS": 0.9974,
+      "Exfiltration": 0.7549,
+      "LateralMovement": 0.8389,
+      "Reconnaissance": 0.7364,
+      "WebAttack": 0.8199
     }
   },
   "local_nodes": [
@@ -137,28 +137,28 @@
     {
       "round": 1,
       "total_trees": 75,
-      "accuracy": 0.7565,
-      "f1": 0.7531
+      "accuracy": 0.8281,
+      "f1": 0.8295
     },
     {
       "round": 2,
       "total_trees": 150,
-      "accuracy": 0.7868,
-      "f1": 0.7864
+      "accuracy": 0.8444,
+      "f1": 0.8456
     },
     {
       "round": 3,
       "total_trees": 200,
-      "accuracy": 0.7986,
-      "f1": 0.7995
+      "accuracy": 0.8498,
+      "f1": 0.8511
     }
   ],
   "privacy_accuracy_tradeoff": {
-    "accuracy_delta": -0.0834,
-    "f1_delta": -0.0842,
-    "privacy_cost_pct": 8.34,
+    "accuracy_delta": -0.0322,
+    "f1_delta": -0.0326,
+    "privacy_cost_pct": 3.22,
     "avg_local_acc": 0.4458,
-    "federation_gain_pct": 35.28
+    "federation_gain_pct": 40.4
   },
-  "generated_at": "2026-12-02T13:26:24.769851"
+  "generated_at": "2026-12-01T15:21:26.255774"
 }
