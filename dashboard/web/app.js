@@ -79,7 +79,6 @@ const el = {
   threatBadge:      $('#threatBadge'),
   threatLabel:      $('#threatLabel'),
   dataSourceLabel:  $('#dataSourceLabel'),
-  timestamp:        $('#analysisTimestamp'),
   analysisModel:    $('#analysisModel'),
   evidenceBadge:    $('#evidenceBadge'),
   analysisError:    $('#analysisError'),
@@ -120,6 +119,7 @@ const el = {
   btnAiStatus:      $('#btnAiStatus'),
   aiQuestionInput:  $('#aiQuestionInput'),
   btnAiExplain:     $('#btnAiExplain'),
+  btnAiExplainShortcut: $('#btnAiExplainShortcut'),
   btnAiMitigate:    $('#btnAiMitigate'),
   btnAiDpi:         $('#btnAiDpi'),
   btnAiAsk:         $('#btnAiAsk'),
@@ -227,11 +227,6 @@ function renderStats(data) {
 function renderSourceBadge(data) {
   const labels = { csv: 'CSV Upload', pcap: 'PCAP Upload' };
   el.dataSourceLabel.textContent = labels[data.source] || data.source;
-
-  const ts = new Date(data.analyzed_at);
-  el.timestamp.textContent = isNaN(ts)
-    ? ''
-    : ts.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   el.analysisModel.hidden = false;
   const agreement = data.federated_agreement_pct;
@@ -393,9 +388,17 @@ function _formatAiMarkdown(raw) {
     .replace(/\n/g, '<br>');
 }
 
+function renderAiEmptyState(message) {
+  if (!el.aiOutput) return;
+  el.aiOutput.className = 'ai-output ai-output--empty';
+  el.aiOutput.innerHTML = `<div class="ai-empty-state"><div class="ai-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 20 6v5c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div><h4>Your Investigation Starts Here</h4><p>${escapeHtml(message)}</p></div>`;
+}
+
 async function refreshOllamaStatus() {
   const previous = el.aiModelSelect.value;
   el.btnAiStatus.disabled = true;
+  el.aiStatusPill.textContent = 'Checking AI engine…';
+  el.aiStatusPill.className = 'ai-status-pill ai-status-pill--checking';
   try {
     const res = await fetch(API.aiStatus);
     if (!res.ok) throw new Error('Status check failed');
@@ -403,18 +406,18 @@ async function refreshOllamaStatus() {
     const models = info.online ? (info.models || []) : [];
     if (!models.length) {
       el.aiModelSelect.replaceChildren(new Option('No model available', ''));
-      el.aiStatusPill.textContent = info.online ? 'Ollama online · no models installed' : 'Ollama offline · run ollama serve';
+      el.aiStatusPill.textContent = info.online ? 'AI engine online · no models installed' : 'AI engine offline · start the local service';
       el.aiStatusPill.className = 'ai-status-pill ai-status-pill--offline';
       return '';
     }
     el.aiModelSelect.replaceChildren(...models.map(model => new Option(model, model)));
     if (models.includes(previous)) el.aiModelSelect.value = previous;
-    el.aiStatusPill.textContent = 'Ollama online';
+    el.aiStatusPill.textContent = 'AI Engine Connected';
     el.aiStatusPill.className = 'ai-status-pill ai-status-pill--online';
     return el.aiModelSelect.value;
   } catch {
     el.aiModelSelect.replaceChildren(new Option('No model available', ''));
-    el.aiStatusPill.textContent = 'Ollama status unavailable';
+    el.aiStatusPill.textContent = 'AI engine status unavailable';
     el.aiStatusPill.className = 'ai-status-pill ai-status-pill--offline';
     return '';
   } finally {
@@ -425,11 +428,11 @@ async function refreshOllamaStatus() {
 async function explainWithOllama(question = null) {
   if (!el.aiOutput) return;
   if (!state.data) {
-    el.aiOutput.textContent = 'Upload evidence before asking Ollama.';
+    renderAiEmptyState('Upload evidence to begin an AI-guided investigation.');
     return;
   }
   const data = state.data;
-  const aiBtns = [el.btnAiExplain, el.btnAiMitigate, el.btnAiDpi, el.btnAiAsk].filter(Boolean);
+  const aiBtns = [el.btnAiExplain, el.btnAiExplainShortcut, el.btnAiMitigate, el.btnAiDpi, el.btnAiAsk].filter(Boolean);
   if (aiBtns.some(button => button.disabled)) return;
   aiBtns.forEach(b => { b.disabled = true; });
 
@@ -438,7 +441,8 @@ async function explainWithOllama(question = null) {
     if (data !== state.data) return;
     if (!model) throw new Error(el.aiStatusPill.textContent);
     const started = performance.now();
-    el.aiOutput.innerHTML = `<span class="ai-meta">Ollama is generating with <strong>${escapeHtml(model)}</strong>…</span><div id="aiStreamBody"></div>`;
+    el.aiOutput.className = 'ai-output ai-output--loading';
+    el.aiOutput.innerHTML = `<span class="ai-meta">AI engine is preparing the investigation with <strong>${escapeHtml(model)}</strong></span><div class="ai-loading-state"><span class="ai-loading-spinner" aria-hidden="true"></span><span>Analyzing security evidence...</span></div><div id="aiStreamBody"></div>`;
     const bodyEl = $('#aiStreamBody', el.aiOutput);
     const res = await fetch(API.aiStream, {
       method: 'POST',
@@ -461,7 +465,7 @@ async function explainWithOllama(question = null) {
       throw new Error(errBody.detail || res.statusText);
     }
     if (!res.headers.get('content-type')?.includes('application/x-ndjson')) {
-      throw new Error('Restart the FedForensic server to use the updated Ollama connection.');
+      throw new Error('Restart the FedForensic server to use the updated AI engine connection.');
     }
 
     const reader = res.body.getReader();
@@ -486,12 +490,17 @@ async function explainWithOllama(question = null) {
       }
       bodyEl.innerHTML = _formatAiMarkdown(fullText);
     }
-    if (!fullText.trim()) throw new Error('Ollama returned an empty response.');
+    if (!fullText.trim()) throw new Error('The AI engine returned an empty response.');
     const elapsed = ((performance.now() - started) / 1000).toFixed(1);
     const meta = $('.ai-meta', el.aiOutput);
-    if (meta) meta.innerHTML = `✅ <strong>Ollama (${escapeHtml(model)})</strong> · ${elapsed}s · 100% local &amp; privacy-preserving`;
+    if (meta) meta.innerHTML = `✓ <strong>AI investigation complete</strong> · ${elapsed}s · Local analysis · ${escapeHtml(model)}`;
+    el.aiOutput.className = 'ai-output ai-output--success';
   } catch (err) {
-    if (data === state.data) el.aiOutput.textContent = `⚠️ ${err.message}`;
+    if (data === state.data) {
+      el.aiOutput.className = 'ai-output ai-output--error';
+      const message = String(err.message).replace(/ollama/ig, 'AI engine');
+      el.aiOutput.innerHTML = `<div class="ai-error-state"><strong>Investigation unavailable</strong><p>${escapeHtml(message)}</p></div>`;
+    }
   } finally {
     aiBtns.forEach(b => { b.disabled = false; });
   }
@@ -851,7 +860,9 @@ function renderAll(data) {
   renderAllCharts(data);
   renderAlertTable();
   renderNarrative(data.narrative);
-  if (el.aiOutput) el.aiOutput.textContent = 'Click Explain Attack to analyze the current evidence with local Ollama.';
+  if (el.aiOutput) {
+    renderAiEmptyState('Security evidence is available. Start an investigation to receive an explained assessment of the current findings.');
+  }
 }
 
 // ─── 14. Upload flow ─────────────────────────────────────────
@@ -948,6 +959,7 @@ function exportPDF() {
   const { evidence_sha256, filename, model_mode } = state.data;
   const modelLabel = MODEL_LABELS[model_mode] || 'Unavailable';
   const ts = new Date().toLocaleString();
+  const reportLogoUrl = new URL('assets/fedforensic-logo.png', window.location.href).href;
 
   const content = `
     <html>
@@ -956,7 +968,9 @@ function exportPDF() {
       <title>FedForensic Incident Report</title>
       <style>
         body { font-family: 'Arial', sans-serif; margin: 32px; color: #111; font-size: 13px; }
-        h1   { font-size: 20px; border-bottom: 2px solid #2563eb; padding-bottom: 8px; margin-bottom: 6px; }
+        .report-header { display: flex; align-items: center; gap: 14px; border-bottom: 2px solid #2563eb; padding-bottom: 9px; margin-bottom: 6px; }
+        .report-logo { display: block; width: 190px; height: auto; max-height: 48px; object-fit: contain; object-position: left center; }
+        .report-title { color: #111827; font-size: 20px; font-weight: 700; white-space: nowrap; }
         h2   { font-size: 14px; color: #374151; margin-top: 24px; margin-bottom: 8px; }
         .meta { color: #6b7280; font-size: 11px; margin-bottom: 20px; }
         .badge { display: inline-block; padding: 3px 10px; border-radius: 4px; font-weight: 700; font-size: 13px; }
@@ -976,7 +990,10 @@ function exportPDF() {
       </style>
     </head>
     <body>
-      <h1>🛡 FedForensic — Incident Report</h1>
+      <header class="report-header">
+        <img class="report-logo" src="${reportLogoUrl}" alt="FedForensic" />
+        <span class="report-title">Incident Report</span>
+      </header>
       <p class="meta">Generated: ${ts}</p>
       <p>Model Mode: ${escapeHtml(modelLabel)}<br/>
         Evidence File: ${escapeHtml(filename || 'Unavailable')}<br/>
@@ -1087,6 +1104,9 @@ function wireEvents() {
   el.btnAiStatus.addEventListener('click', refreshOllamaStatus);
   if (el.btnAiExplain) {
     el.btnAiExplain.addEventListener('click', () => explainWithOllama(null));
+  }
+  if (el.btnAiExplainShortcut) {
+    el.btnAiExplainShortcut.addEventListener('click', () => explainWithOllama(null));
   }
   if (el.btnAiMitigate) {
     el.btnAiMitigate.addEventListener('click', () =>

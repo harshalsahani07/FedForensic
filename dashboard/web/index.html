@@ -62,11 +62,11 @@
           <span class="nav-label">Incident Narrative</span>
         </a>
         <p class="sidebar-section-label nav-group-label">Intelligence</p>
-        <a href="#aiAnalyst" class="nav-item" data-section="aiAnalyst" title="Ollama AI Analyst">
+        <a href="#aiAnalyst" class="nav-item" data-section="aiAnalyst" title="AI Security Analyst">
           <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h12v9H9l-4 3v-3H4zM7 8h6M7 10.5h4"/></svg>
-          <span class="nav-label">Ollama AI Analyst</span>
+          <span class="nav-label">AI Security Analyst</span>
         </a>
-        <a href="#federated" class="nav-item" data-section="federated" title="Federated Learning">
+        <a href="federated.html" class="nav-item" title="Federated Learning">
           <svg class="nav-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="4" r="2"/><circle cx="4" cy="15" r="2"/><circle cx="16" cy="15" r="2"/><path d="M9 6 5 13m6-7 4 7m-9 2h8"/></svg>
           <span class="nav-label">Federated Learning</span>
         </a>
@@ -93,7 +93,6 @@
             <span class="source-dot"></span>
             <span id="dataSourceLabel">No file loaded</span>
           </div>
-          <span class="topbar-timestamp" id="analysisTimestamp"></span>
           <span class="topbar-timestamp" id="analysisModel" hidden></span>
           <span class="evidence-badge" id="evidenceBadge" tabindex="0" hidden></span>
         </div>
@@ -109,11 +108,11 @@
             <svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3v10M6 7l4-4 4 4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 15h14" stroke-width="1.5" stroke-linecap="round"/></svg>
             Upload File
           </button>
-          <button class="btn btn--ghost" id="btnExportCSV" aria-label="Export CSV">
+          <button class="btn btn--primary" id="btnExportCSV" aria-label="Export CSV">
             <svg viewBox="0 0 20 20" width="15" height="15"><path d="M4 16h12M10 3v10M6 13l4 4 4-4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
             CSV
           </button>
-          <button class="btn btn--ghost" id="btnExportPDF" aria-label="Export PDF report">
+          <button class="btn btn--primary" id="btnExportPDF" aria-label="Export PDF report">
             <svg viewBox="0 0 20 20" width="15" height="15"><rect x="4" y="2" width="12" height="16" rx="2" stroke-width="1.5"/><path d="M7 7h6M7 10h6M7 13h4" stroke-width="1.5" stroke-linecap="round"/></svg>
             Export Report
           </button>
@@ -298,93 +297,51 @@
         </div>
 
         <!-- ── Section: Local Ollama AI Attack Explainer ─────── -->
-        <section id="aiAnalyst" class="panel ai-panel" aria-label="Ollama AI Attack Explainer">
-          <div class="panel__header">
+        <section id="aiAnalyst" class="panel ai-panel" aria-label="AI Security Analyst">
+          <div class="panel__header ai-panel__header">
             <div class="ai-header-left">
-              <h3 class="panel-title">🤖 Ollama AI Attack Explainer</h3>
-              <span class="ai-status-pill" id="aiStatusPill">Checking Ollama…</span>
+              <div class="ai-brand-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.7-3 8.5-7 10-4-1.5-7-5.3-7-10V6l7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+              </div>
+              <div class="ai-title-wrap">
+                <h3 class="panel-title">AI Security Analyst</h3>
+              </div>
+              <span class="ai-status-pill" id="aiStatusPill">Checking AI engine…</span>
             </div>
             <div class="ai-controls">
-              <select class="table-filter" id="aiModelSelect" aria-label="Ollama model">
+              <label class="ai-model-picker">
+                <span>Inference model</span>
+                <select class="table-filter" id="aiModelSelect" aria-label="AI inference model">
                 <option value="">Checking models…</option>
-              </select>
-              <button class="btn btn--ghost" id="btnAiStatus" type="button">Check Connection</button>
-              <button class="btn btn--primary" id="btnAiExplain" type="button">Explain Attack</button>
+                </select>
+              </label>
+              <button class="btn btn--ghost ai-icon-button" id="btnAiStatus" type="button" aria-label="Check AI engine connection" title="Check AI engine connection">
+                <svg viewBox="0 0 20 20" width="16" height="16"><path d="M16 8a6 6 0 1 0 1 4" stroke-width="1.7" stroke-linecap="round"/><path d="M16 4v4h-4" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="btn btn--primary" id="btnAiExplain" type="button">Analyze Evidence</button>
             </div>
+          </div>
+          <div class="ai-workspace-heading">
+            <div>
+              <span class="ai-section-kicker">INVESTIGATION WORKSPACE</span>
+              <h4>Start an Investigation</h4>
+            </div>
+            <p>Frame an analyst question or use a focused investigation action.</p>
           </div>
           <div class="ai-ask-row">
-            <input type="text" class="ai-input" id="aiQuestionInput"
-                   placeholder="Optional question (e.g., What MQTT/CoAP DPI signatures or firewall rules apply?)" />
-            <button class="btn btn--ghost" id="btnAiMitigate" type="button">Mitigations</button>
-            <button class="btn btn--ghost" id="btnAiDpi" type="button">DPI &amp; IoT Risk</button>
-            <button class="btn btn--ghost" id="btnAiAsk" type="button">Ask Ollama</button>
-          </div>
-          <div class="ai-output" id="aiOutput">
-            Click <strong>Explain Attack</strong> to generate a local, privacy-preserving explanation of the Kill Chain stages, alerts, and Deep Packet Inspection evidence using Ollama.
-          </div>
-        </section>
-
-        <!-- ── Section: Non-IID Federated Learning + DP ─────── -->
-        <section id="federated" class="panel fed-panel" aria-label="Federated Learning & Differential Privacy">
-          <div class="panel__header fed-header-wrap">
-            <div class="ai-header-left">
-              <h3 class="panel-title">🔗 Federated Learning &amp; Differential Privacy</h3>
-              <span class="section-badge" id="fedConfigBadge">Non-IID Class-Aware FedAvg</span>
-            </div>
-            <div class="ai-controls">
-              <select class="table-filter" id="fedEpsilonSelect" aria-label="Differential Privacy Epsilon">
-                <option value="0.5">ε = 0.5 (Strict Privacy)</option>
-                <option value="1.0">ε = 1.0 (High Privacy)</option>
-                <option value="2.0" selected>ε = 2.0 (Balanced)</option>
-                <option value="5.0">ε = 5.0 (High Accuracy)</option>
-              </select>
-              <button class="btn btn--primary" id="btnFedSimulate" type="button">⚡ Run 5-Node FedAvg + DP</button>
+            <textarea class="ai-input" id="aiQuestionInput" rows="3"
+                   placeholder="Ask about suspicious traffic, attack patterns, DPI signatures, IoT security risks, or recommended containment actions…"></textarea>
+            <div class="ai-quick-actions" aria-label="Quick investigation actions">
+              <button class="btn btn--ghost ai-quick-chip" id="btnAiMitigate" type="button">Recommend Mitigations</button>
+              <button class="btn btn--ghost ai-quick-chip" id="btnAiDpi" type="button">Assess DPI &amp; IoT Risk</button>
+              <button class="btn btn--primary ai-quick-chip" id="btnAiAsk" type="button">Ask AI Analyst</button>
             </div>
           </div>
-          <div class="fed-audit-row">
-            <span class="ai-status-pill ai-status-pill--online" id="fedAuditBadge">Loading FL metrics…</span>
-          </div>
-
-          <div class="fed-metrics-grid" id="fedMetricsGrid"></div>
-
-          <div class="fed-tables-grid">
-            <div class="fed-subpanel">
-              <h4 class="fed-subtitle">🏭 Non-IID Edge Nodes — Local-Only Failure vs Federated Recovery</h4>
-              <div class="table-scroll">
-                <table class="alert-table">
-                  <thead>
-                    <tr>
-                      <th>Edge Node</th>
-                      <th>Rows</th>
-                      <th>Blind To</th>
-                      <th>Global Acc</th>
-                    </tr>
-                  </thead>
-                  <tbody id="fedNodesTbody"></tbody>
-                </table>
-              </div>
+          <div class="ai-output ai-output--empty" id="aiOutput" role="status" aria-live="polite" tabindex="0">
+            <div class="ai-empty-state">
+              <div class="ai-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 20 6v5c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+              <h4>Your Investigation Starts Here</h4>
             </div>
-
-            <div class="fed-subpanel">
-              <h4 class="fed-subtitle">📊 Centralized vs Federated F1 &amp; Round Convergence</h4>
-              <div class="table-scroll">
-                <table class="alert-table">
-                  <thead>
-                    <tr>
-                      <th>Class / Round</th>
-                      <th>Centralized</th>
-                      <th>Federated (DP)</th>
-                      <th>Δ / Trees</th>
-                    </tr>
-                  </thead>
-                  <tbody id="fedClassTbody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          <div class="fed-plot-wrap" id="fedPlotWrap" hidden>
-            <img id="fedPlotImg" alt="Federated Learning vs Centralized Comparison Chart" />
           </div>
         </section>
 

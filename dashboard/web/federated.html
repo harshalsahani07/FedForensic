@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="FedForensic Federated Learning and Differential Privacy workspace." />
+  <title>Federated Learning · FedForensic</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Nunito:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=15" />
+</head>
+<body class="federated-page">
+  <header class="federated-page__header">
+    <a class="federated-page__brand" href="index.html" aria-label="Return to FedForensic dashboard">
+      <img src="assets/fedforensic-logo.png" alt="FedForensic" />
+    </a>
+    <div class="federated-page__heading">
+      <h1>Federated Learning &amp; Differential Privacy</h1>
+    </div>
+    <a class="btn btn--ghost federated-page__back" href="index.html">← Dashboard</a>
+  </header>
+
+  <main class="federated-page__content">
+    <section class="panel fed-panel federated-workspace" aria-label="Federated Learning workspace">
+      <div class="panel__header fed-header-wrap">
+        <div class="fed-page-section-title">
+          <h2>Federated model evaluation</h2>
+        </div>
+        <div class="ai-controls">
+          <label class="federated-page__privacy">
+            <span>Privacy budget</span>
+            <select class="table-filter" id="fedEpsilonSelect" aria-label="Differential Privacy Epsilon">
+              <option value="0.5">ε = 0.5 (Strict Privacy)</option>
+              <option value="1.0">ε = 1.0 (High Privacy)</option>
+              <option value="2.0" selected>ε = 2.0 (Balanced)</option>
+              <option value="5.0">ε = 5.0 (High Accuracy)</option>
+            </select>
+          </label>
+          <button class="btn btn--primary" id="btnFedSimulate" type="button">Run 5-Node FedAvg + DP</button>
+        </div>
+      </div>
+
+      <div class="fed-page-status" id="fedPageStatus" role="status">Loading federated metrics…</div>
+      <div class="fed-metrics-grid" id="fedMetricsGrid"></div>
+
+      <div class="fed-tables-grid">
+        <div class="fed-subpanel">
+          <h3 class="fed-subtitle">Non-IID Edge Nodes — Local and Federated Comparison</h3>
+          <div class="table-scroll">
+            <table class="alert-table">
+              <thead><tr><th>Edge Node</th><th>Rows</th><th>Blind To</th><th>Global Acc</th></tr></thead>
+              <tbody id="fedNodesTbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="fed-subpanel">
+          <h3 class="fed-subtitle">Centralized vs Federated F1 and Round Convergence</h3>
+          <div class="table-scroll">
+            <table class="alert-table">
+              <thead><tr><th>Class / Round</th><th>Centralized</th><th>Federated (DP)</th><th>Delta / Trees</th></tr></thead>
+              <tbody id="fedClassTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="fed-plot-wrap" id="fedPlotWrap" hidden><img id="fedPlotImg" alt="Federated Learning comparison chart" /></div>
+    </section>
+  </main>
+  <script src="federated.js?v=1"></script>
+</body>
+</html>
